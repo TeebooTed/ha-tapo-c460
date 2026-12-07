@@ -3,7 +3,7 @@
   "name": "Tapo C460 (Battery/Solar Camera)",
   "codeowners": ["@TeebooTed"],
   "config_flow": true,
-  "dependencies": ["camera"],
+  "dependencies": ["camera", "web_rtc"],
   "documentation": "https://github.com/TeebooTed/ha-tapo-c460",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/TeebooTed/ha-tapo-c460/issues",
