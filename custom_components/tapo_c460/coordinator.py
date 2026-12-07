@@ -1,0 +1,377 @@
+"""Camera connection, polling and event dispatch for the Tapo C460."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+import logging
+import time
+from typing import Any
+
+from pytapo import Tapo
+from pytapo.media_stream.snapshot import getRecordingSnapshot, getSnapshot
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .const import (
+    ALARM_TYPE_MAP,
+    CONF_CLOUD_PASSWORD,
+    CONF_EVENT_INTERVAL,
+    CONF_MIN_BATTERY,
+    CONF_NOTIFY_SERVICE,
+    CONF_NOTIFY_TYPES,
+    CONF_SNAPSHOT_MAX_AGE,
+    CONF_SNAPSHOT_ON_EVENT,
+    CONF_STATUS_INTERVAL,
+    DEFAULT_EVENT_INTERVAL,
+    DEFAULT_MIN_BATTERY,
+    DEFAULT_NOTIFY_SERVICE,
+    DEFAULT_SNAPSHOT_MAX_AGE,
+    DEFAULT_SNAPSHOT_ON_EVENT,
+    DEFAULT_STATUS_INTERVAL,
+    DOMAIN,
+    EVENT_DETECTION,
+    EVENT_DETECTION_GENERIC,
+    EVENT_TYPES,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+# How far back each event check looks, on top of the polling interval.
+# Overlap is harmless: events are de-duplicated.
+LOOKBACK_EXTRA = 300
+
+PERCENT_KEYS = ("percent", "battery_percent", "power_percent", "electricity", "battery")
+CHARGING_KEYS = ("charging", "is_charging", "charge_status", "charging_status", "battery_charging")
+SOURCE_KEYS = ("power_mode", "power_source", "power", "mode")
+
+
+def create_client(hass: HomeAssistant | None, host: str, password: str) -> Tapo:
+    """Log in to the camera. Blocking: run in an executor."""
+    # Battery Tapo cameras have no camera account: the local API takes the
+    # user "admin" and the TP-Link cloud password.
+    return Tapo(host, "admin", password, password, hass=hass, printWarnInformation=False)
+
+
+def find_value(data: Any, keys: tuple[str, ...]) -> Any:
+    """Return the first value found under any of keys, searching nested dicts."""
+    if isinstance(data, dict):
+        for key in keys:
+            if key in data and not isinstance(data[key], dict):
+                return data[key]
+        for value in data.values():
+            found = find_value(value, keys)
+            if found is not None:
+                return found
+    elif isinstance(data, list):
+        for item in data:
+            found = find_value(item, keys)
+            if found is not None:
+                return found
+    return None
+
+
+def basic_info_of(response: dict) -> dict:
+    """Unwrap getBasicInfo's response."""
+    return response.get("device_info", {}).get("basic_info", response) or {}
+
+
+def detection_type(alarm_type: Any) -> str:
+    """Map a camera alarm_type to one of EVENT_TYPES."""
+    try:
+        return ALARM_TYPE_MAP.get(int(alarm_type), EVENT_DETECTION_GENERIC)
+    except (TypeError, ValueError):
+        return EVENT_DETECTION_GENERIC
+
+
+@dataclass
+class Detection:
+    """One detection read from the camera."""
+
+    type: str
+    alarm_type: Any
+    start: datetime
+    end: datetime | None
+    camera_start_time: int  # start time on the camera's own clock
+    raw: dict = field(repr=False, default_factory=dict)
+
+    @property
+    def key(self) -> tuple:
+        return (self.camera_start_time, str(self.alarm_type))
+
+    def as_event_data(self, device_id: str | None, camera_entity: str | None) -> dict:
+        return {
+            "type": self.type,
+            "alarm_type": self.alarm_type,
+            "start": self.start.isoformat(),
+            "end": self.end.isoformat() if self.end else None,
+            "device_id": device_id,
+            "camera_entity_id": camera_entity,
+        }
+
+
+class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Polls the camera for detections and battery status."""
+
+    config_entry: ConfigEntry
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, tapo: Tapo) -> None:
+        self.options = {**entry.options}
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=f"{DOMAIN} {entry.data[CONF_HOST]}",
+            update_interval=timedelta(
+                seconds=self.options.get(CONF_EVENT_INTERVAL, DEFAULT_EVENT_INTERVAL)
+            ),
+        )
+        self.tapo = tapo
+        self.host: str = entry.data[CONF_HOST]
+        self._password: str = entry.data[CONF_CLOUD_PASSWORD]
+        self._api_lock = asyncio.Lock()
+        self._snapshot_lock = asyncio.Lock()
+
+        self.basic_info: dict = {}
+        self.status_raw: dict = {}
+        self.battery_percent: int | None = None
+        self.charging: Any = None
+        self.power_source: Any = None
+        self._last_status = 0.0
+
+        self._seen: dict[tuple, float] = {}
+        self._primed = False
+        self.last_detection: Detection | None = None
+        self.unknown_alarm_types: set[str] = set()
+
+        self.last_image: bytes | None = None
+        self.last_image_time = 0.0
+
+        self.device_id: str | None = None  # set by __init__ after device registry
+        self.camera_entity_id: str | None = None  # set by the camera entity
+
+    # ---- helpers -------------------------------------------------------
+
+    def signal(self, name: str) -> str:
+        return f"{DOMAIN}_{self.config_entry.entry_id}_{name}"
+
+    async def call(self, func, *args):
+        """Run a blocking pytapo call, one at a time."""
+        async with self._api_lock:
+            return await self.hass.async_add_executor_job(func, *args)
+
+    @property
+    def battery_low(self) -> bool:
+        """True when background wake-ups should stop to save the battery."""
+        if self.battery_percent is None:
+            return False
+        if self.charging_active:
+            return False
+        return self.battery_percent < self.options.get(CONF_MIN_BATTERY, DEFAULT_MIN_BATTERY)
+
+    @property
+    def charging_active(self) -> bool:
+        value = self.charging
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return value > 0
+        if isinstance(value, str):
+            return value.lower() in ("1", "true", "charging", "on", "yes")
+        return False
+
+    # ---- polling -------------------------------------------------------
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        now = time.monotonic()
+        status_due = now - self._last_status >= self.options.get(
+            CONF_STATUS_INTERVAL, DEFAULT_STATUS_INTERVAL
+        )
+        try:
+            if status_due or not self.basic_info:
+                await self._refresh_status()
+                self._last_status = now
+            # When the battery is low, only look for events along with the
+            # (rare) status read, so the camera is woken less often.
+            if not self.battery_low or status_due:
+                await self._check_events()
+        except Exception as err:  # pytapo raises bare Exceptions
+            raise UpdateFailed(f"Camera at {self.host} did not answer: {err}") from err
+        return {
+            "battery": self.battery_percent,
+            "charging": self.charging,
+            "last_detection": self.last_detection,
+        }
+
+    async def async_check_now(self) -> None:
+        """Read status and detections right away, even on low battery."""
+        await self._refresh_status()
+        self._last_status = time.monotonic()
+        await self._check_events()
+        self.async_update_listeners()
+
+    async def _refresh_status(self) -> None:
+        info = await self.call(self.tapo.getBasicInfo)
+        self.basic_info = basic_info_of(info)
+        status: dict[str, Any] = {}
+        for name in ("getBatteryStatus", "getPowerMode"):
+            func = getattr(self.tapo, name, None)
+            if func is None:
+                continue
+            try:
+                status[name] = await self.call(func)
+            except Exception as err:  # noqa: BLE001 - optional on some firmware
+                _LOGGER.debug("%s not supported: %s", name, err)
+        self.status_raw = status
+        percent = find_value(status.get("getBatteryStatus"), PERCENT_KEYS)
+        if percent is None:
+            percent = find_value(self.basic_info, PERCENT_KEYS)
+        try:
+            self.battery_percent = int(percent) if percent is not None else None
+        except (TypeError, ValueError):
+            self.battery_percent = None
+        self.charging = find_value(status.get("getBatteryStatus"), CHARGING_KEYS)
+        self.power_source = find_value(status.get("getPowerMode"), SOURCE_KEYS)
+
+    async def _check_events(self) -> None:
+        interval = self.options.get(CONF_EVENT_INTERVAL, DEFAULT_EVENT_INTERVAL)
+        lookback = interval * 3 + LOOKBACK_EXTRA
+
+        def fetch():
+            correction = self.tapo.getTimeCorrection() or 0
+            camera_now = int(time.time()) - correction
+            events = self.tapo.getEvents(
+                startTime=camera_now - lookback, endTime=camera_now + 60
+            )
+            return events, correction
+
+        events, correction = await self.call(fetch)
+
+        new: list[Detection] = []
+        for raw in events or []:
+            start = int(raw.get("start_time", 0))
+            end = raw.get("end_time")
+            alarm_type = raw.get("alarm_type", raw.get("event_type"))
+            det = Detection(
+                type=detection_type(alarm_type),
+                alarm_type=alarm_type,
+                start=datetime.fromtimestamp(start, timezone.utc),
+                end=datetime.fromtimestamp(int(end), timezone.utc) if end else None,
+                camera_start_time=start - correction,
+                raw=raw,
+            )
+            if det.key in self._seen:
+                continue
+            self._seen[det.key] = time.time()
+            new.append(det)
+            if det.type == EVENT_DETECTION_GENERIC and str(alarm_type) not in self.unknown_alarm_types:
+                self.unknown_alarm_types.add(str(alarm_type))
+                _LOGGER.info(
+                    "Unmapped alarm_type %s from %s (raw event: %s). Add it to "
+                    "ALARM_TYPE_MAP in const.py once you know what it is",
+                    alarm_type, self.host, raw,
+                )
+
+        # Forget keys well outside the lookback window.
+        cutoff = time.time() - lookback * 4
+        self._seen = {k: t for k, t in self._seen.items() if t >= cutoff}
+
+        if not self._primed:
+            # First check after start-up: remember what is already there
+            # without announcing old events again.
+            self._primed = True
+            if new:
+                self.last_detection = max(new, key=lambda d: d.start)
+            return
+
+        for det in sorted(new, key=lambda d: d.start):
+            await self._dispatch(det)
+
+    # ---- event handling ------------------------------------------------
+
+    async def _dispatch(self, det: Detection) -> None:
+        self.last_detection = det
+        _LOGGER.debug("New %s detection on %s: %s", det.type, self.host, det.raw)
+
+        if self.options.get(CONF_SNAPSHOT_ON_EVENT, DEFAULT_SNAPSHOT_ON_EVENT):
+            await self.async_event_snapshot(det)
+
+        async_dispatcher_send(self.hass, self.signal("detection"), det)
+        self.hass.bus.async_fire(
+            EVENT_DETECTION, det.as_event_data(self.device_id, self.camera_entity_id)
+        )
+        await self._notify(det)
+
+    async def _notify(self, det: Detection) -> None:
+        service = (self.options.get(CONF_NOTIFY_SERVICE) or DEFAULT_NOTIFY_SERVICE).strip()
+        if not service:
+            return
+        types = self.options.get(CONF_NOTIFY_TYPES) or EVENT_TYPES
+        if det.type not in types:
+            return
+        domain, _, name = service.partition(".")
+        if not name:
+            domain, name = "notify", domain
+        camera_name = self.basic_info.get("device_alias") or "Tapo C460"
+        local = det.start.astimezone()
+        data: dict[str, Any] = {
+            "title": f"{camera_name}: {det.type}",
+            "message": f"{det.type.capitalize()} detected at {local:%H:%M:%S}",
+        }
+        if self.camera_entity_id:
+            image = f"/api/camera_proxy/{self.camera_entity_id}"
+            data["data"] = {
+                "image": image,  # Android / iOS companion app
+                "entity_id": self.camera_entity_id,
+                "tag": f"{DOMAIN}_{self.config_entry.entry_id}",
+            }
+        try:
+            await self.hass.services.async_call(domain, name, data, blocking=False)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Could not send notification via %s: %s", service, err)
+
+    # ---- images --------------------------------------------------------
+
+    async def async_event_snapshot(self, det: Detection) -> None:
+        """Store the camera's thumbnail for this detection, or a live still."""
+        async with self._snapshot_lock:
+            image = None
+            try:
+                image = await getRecordingSnapshot(self.tapo, det.camera_start_time)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("No recording thumbnail: %s", err)
+            if image is None:
+                try:
+                    image = await getSnapshot(self.tapo)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Live snapshot failed: %s", err)
+            if image:
+                self._store_image(image)
+
+    async def async_snapshot(self, force: bool = False) -> bytes | None:
+        """Return a recent still image, waking the camera only when needed."""
+        max_age = self.options.get(CONF_SNAPSHOT_MAX_AGE, DEFAULT_SNAPSHOT_MAX_AGE)
+        fresh = time.time() - self.last_image_time < max_age
+        if self.last_image and (fresh or (self.battery_low and not force)):
+            return self.last_image
+        if self._snapshot_lock.locked() and self.last_image:
+            return self.last_image
+        async with self._snapshot_lock:
+            try:
+                image = await getSnapshot(self.tapo)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Snapshot from %s failed: %s", self.host, err)
+                image = None
+            if image:
+                self._store_image(image)
+        return self.last_image
+
+    def _store_image(self, image: bytes) -> None:
+        self.last_image = image
+        self.last_image_time = time.time()
+        async_dispatcher_send(self.hass, self.signal("image"))
