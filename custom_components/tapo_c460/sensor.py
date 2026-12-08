@@ -9,8 +9,9 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TapoC460ConfigEntry
@@ -30,8 +31,11 @@ async def async_setup_entry(
             ChargingSensor(c),
             LastDetectionSensor(c),
             LastDetectionTypeSensor(c),
+            SdCardSensor(c),
         ]
     )
+    if c.archiver is not None:
+        async_add_entities([LastSavedClipSensor(c), SavedFootageSensor(c)])
 
 
 class BatterySensor(TapoC460Entity, SensorEntity):
@@ -106,3 +110,103 @@ class LastDetectionTypeSensor(TapoC460Entity, SensorEntity):
             "alarm_type": det.alarm_type if det else None,
             "unmapped_alarm_types": sorted(self.coordinator.unknown_alarm_types),
         }
+
+
+class SdCardSensor(TapoC460Entity, SensorEntity):
+    """microSD card status. Detections and saved clips depend on it."""
+
+    _attr_name = "microSD card"
+    _attr_icon = "mdi:micro-sd"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: TapoC460Coordinator) -> None:
+        super().__init__(coordinator, "sd_card")
+
+    @property
+    def native_value(self) -> str | None:
+        card = self.coordinator.sd_card
+        if card is None:
+            return None
+        return str(card.get("status") or "no card")
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        card = self.coordinator.sd_card or {}
+        keep = ("total_space", "free_space", "video_total_space", "video_free_space",
+                "percent", "type", "loop_record_status", "record_duration")
+        return {k: card[k] for k in keep if k in card}
+
+
+class _ArchiveSensor(TapoC460Entity, SensorEntity):
+    """Updates whenever a clip is copied or the folder is trimmed."""
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(
+            self.hass, self.coordinator.archiver.signal(), self.async_write_ha_state))
+
+
+class LastSavedClipSensor(_ArchiveSensor):
+    _attr_name = "Last saved clip"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:filmstrip"
+
+    def __init__(self, coordinator: TapoC460Coordinator) -> None:
+        super().__init__(coordinator, "last_saved_clip")
+
+    @property
+    def native_value(self) -> datetime | None:
+        clip = self.coordinator.archiver.last_clip
+        return clip.start if clip else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        a = self.coordinator.archiver
+        clip = a.last_clip
+        data = {"waiting_to_copy": a.pending, "last_error": a.last_error}
+        if clip:
+            data.update({
+                "path": str(clip.path),
+                "media_content_id": media_content_id(self.hass, clip.path),
+                "thumbnail": str(clip.thumbnail) if clip.thumbnail else None,
+                "duration": clip.duration,
+                "detection_type": clip.detection_type,
+            })
+        return data
+
+
+class SavedFootageSensor(_ArchiveSensor):
+    _attr_name = "Saved footage"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:harddisk"
+
+    def __init__(self, coordinator: TapoC460Coordinator) -> None:
+        super().__init__(coordinator, "saved_footage")
+
+    @property
+    def native_value(self) -> float:
+        return round(self.coordinator.archiver.stored_seconds / 60, 2)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        a = self.coordinator.archiver
+        return {"clips": a.stored_clips, "limit_minutes": round(a.settings.max_total / 60, 1),
+                "folder": str(a.settings.folder)}
+
+
+def media_content_id(hass, path) -> str | None:
+    """media-source:// id for a file inside one of Home Assistant's media folders."""
+    for key, base in hass.config.media_dirs.items():
+        try:
+            rel = path.relative_to(base)
+        except ValueError:
+            continue
+        return f"media-source://media_source/{key}/{rel.as_posix()}"
+    return None

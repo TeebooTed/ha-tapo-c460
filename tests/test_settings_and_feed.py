@@ -166,13 +166,15 @@ async def test_options_flow_sections_and_live_apply(hass: HomeAssistant, patched
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     sections = [str(k) for k in result["data_schema"].schema]
-    assert sections == ["detections", "notifications", "live_view", "battery"]
+    assert sections == ["detections", "notifications", "live_view", "clip_copies", "battery"]
 
     result = await hass.config_entries.options.async_configure(result["flow_id"], {
         "detections": {CONF_EVENT_INTERVAL: 30, "motion_reset": 45, "snapshot_on_event": True},
         "notifications": {CONF_NOTIFY_ENABLED: True, CONF_NOTIFY_SERVICE: "notify.phone",
                           "notify_types": ["person"]},
         "live_view": {CONF_LIVE_VIEW: "direct", CONF_STREAM_QUALITY: "VGA", "local_feed": True},
+        "clip_copies": {"archive_enabled": False, "archive_folder": "/media/tapo_c460",
+                        "archive_max_minutes": 60, "archive_max_age_hours": 0},
         "battery": {"status_interval": 600, "min_battery": 25, "snapshot_max_age": 300},
     })
     assert result["type"] is FlowResultType.CREATE_ENTRY

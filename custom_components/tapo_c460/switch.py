@@ -8,9 +8,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TapoC460ConfigEntry
+from .controls import BY_KEY, SWITCH
 from .const import CONF_NOTIFY_ENABLED, CONF_NOTIFY_SERVICE, DEFAULT_NOTIFY_ENABLED
 from .coordinator import TapoC460Coordinator
-from .entity import TapoC460Entity
+from .entity import TapoC460Entity, TapoControlEntity
 
 
 async def async_setup_entry(
@@ -18,7 +19,11 @@ async def async_setup_entry(
     entry: TapoC460ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([NotificationsSwitch(entry.runtime_data)])
+    c = entry.runtime_data
+    entities: list[SwitchEntity] = [NotificationsSwitch(c)]
+    entities += [ControlSwitch(c, BY_KEY[key]) for key in c.supported_controls
+                 if BY_KEY[key].platform == SWITCH]
+    async_add_entities(entities)
 
 
 class NotificationsSwitch(TapoC460Entity, SwitchEntity):
@@ -50,3 +55,18 @@ class NotificationsSwitch(TapoC460Entity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         self.set_option(CONF_NOTIFY_ENABLED, False)
+
+
+class ControlSwitch(TapoControlEntity, SwitchEntity):
+    """A camera on/off setting (privacy mode, spotlight, detection types)."""
+
+    @property
+    def is_on(self) -> bool | None:
+        value = self.control_value
+        return None if value is None else bool(value)
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.coordinator.async_set_control(self.control.key, True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.coordinator.async_set_control(self.control.key, False)

@@ -15,11 +15,17 @@ from pytapo.media_stream.snapshot import getRecordingSnapshot, getSnapshot
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import controls as ctl
+from .issues import ISSUE_LOCKED, ISSUE_SD_CARD, ISSUE_UNREACHABLE, set_issue
 from .const import (
     ALARM_TYPE_MAP,
+    CONF_ARCHIVE_MAX_AGE_H,
+    CONF_ARCHIVE_MAX_MIN,
+    DEFAULTS,
     CONF_CLOUD_PASSWORD,
     CONF_EVENT_INTERVAL,
     CONF_MIN_BATTERY,
@@ -49,6 +55,11 @@ _LOGGER = logging.getLogger(__name__)
 # How far back each event check looks, on top of the polling interval.
 # Overlap is harmless: events are de-duplicated.
 LOOKBACK_EXTRA = 300
+
+# How long checks must keep failing before Repairs says the camera is unreachable.
+UNREACHABLE_AFTER = 2 * 3600
+
+SD_OK = {"normal", "full", "formatting", "recording"}
 
 PERCENT_KEYS = ("percent", "battery_percent", "power_percent", "electricity", "battery")
 CHARGING_KEYS = ("charging", "is_charging", "charge_status", "charging_status", "battery_charging")
@@ -80,6 +91,20 @@ def find_value(data: Any, keys: tuple[str, ...]) -> Any:
     return None
 
 
+def parse_sd_card(raw: Any) -> dict[str, Any]:
+    """Flatten getSDCard's [{"hd_info_1": {...}}] reply into one dict."""
+    items = raw if isinstance(raw, list) else [raw]
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        for value in item.values():
+            if isinstance(value, dict):
+                return dict(value)
+        if "status" in item:
+            return dict(item)
+    return {}
+
+
 def basic_info_of(response: dict) -> dict:
     """Unwrap getBasicInfo's response."""
     return response.get("device_info", {}).get("basic_info", response) or {}
@@ -103,6 +128,7 @@ class Detection:
     end: datetime | None
     camera_start_time: int  # start time on the camera's own clock
     raw: dict = field(repr=False, default_factory=dict)
+    image: bytes | None = field(repr=False, default=None)  # picture taken for it
 
     @property
     def key(self) -> tuple:
@@ -159,6 +185,14 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.device_id: str | None = None  # set by __init__ after device registry
         self.camera_entity_id: str | None = None  # set by the camera entity
         self.live_feed = None  # LiveFeed, set by __init__
+        self.archiver = None  # ClipArchiver, set by __init__
+
+        self.control_states: dict[str, Any] = {}
+        self.supported_controls: list[str] = []
+        self._controls_probed = False
+
+        self.sd_card: dict[str, Any] | None = None  # None = not read / not supported
+        self._failing_since: float | None = None
 
     # ---- settings ------------------------------------------------------
 
@@ -172,6 +206,11 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.update_interval = timedelta(
             seconds=self.options.get(CONF_EVENT_INTERVAL, DEFAULT_EVENT_INTERVAL)
         )
+        if self.archiver is not None:
+            o = {**DEFAULTS, **self.options}
+            self.archiver.settings.max_total = float(o[CONF_ARCHIVE_MAX_MIN]) * 60
+            self.archiver.settings.max_age = float(o[CONF_ARCHIVE_MAX_AGE_H]) * 3600
+            self.hass.async_create_task(self.archiver.async_enforce_limits())
         self.async_update_listeners()
 
     # ---- helpers -------------------------------------------------------
@@ -220,12 +259,32 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not self.battery_low or status_due:
                 await self._check_events()
         except Exception as err:  # pytapo raises bare Exceptions
+            self._record_failure(err)
             raise UpdateFailed(f"Camera at {self.host} did not answer: {err}") from err
+        self._record_success()
         return {
             "battery": self.battery_percent,
             "charging": self.charging,
             "last_detection": self.last_detection,
         }
+
+    def _record_failure(self, err: Exception) -> None:
+        text = str(err).lower()
+        locked = "suspension" in text or "temporary" in text
+        set_issue(self.hass, self.config_entry, ISSUE_LOCKED, locked)
+        now = time.monotonic()
+        if self._failing_since is None:
+            self._failing_since = now
+        if now - self._failing_since >= UNREACHABLE_AFTER:
+            hours = round((now - self._failing_since) / 3600, 1)
+            set_issue(self.hass, self.config_entry, ISSUE_UNREACHABLE, True,
+                      {"host": self.host, "hours": str(hours)})
+
+    def _record_success(self) -> None:
+        if self._failing_since is not None:
+            self._failing_since = None
+            set_issue(self.hass, self.config_entry, ISSUE_UNREACHABLE, False)
+            set_issue(self.hass, self.config_entry, ISSUE_LOCKED, False)
 
     async def async_check_now(self) -> None:
         """Read status and detections right away, even on low battery."""
@@ -256,6 +315,41 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.battery_percent = None
         self.charging = find_value(status.get("getBatteryStatus"), CHARGING_KEYS)
         self.power_source = find_value(status.get("getPowerMode"), SOURCE_KEYS)
+        await self._refresh_sd_card()
+        await self._refresh_controls()
+
+    async def _refresh_sd_card(self) -> None:
+        try:
+            raw = await self.call(self.tapo.getSDCard)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("microSD status not available: %s", err)
+            return
+        info = parse_sd_card(raw)
+        self.sd_card = info
+        status = info.get("status")
+        problem = status is None or str(status).lower() not in SD_OK
+        set_issue(self.hass, self.config_entry, ISSUE_SD_CARD, problem,
+                  {"status": str(status or "no card")})
+
+    async def _refresh_controls(self) -> None:
+        if not self._controls_probed:
+            states = await self.call(ctl.probe, self.tapo)
+            self.supported_controls = list(states)
+            self._controls_probed = True
+            _LOGGER.debug("Supported controls on %s: %s", self.host, self.supported_controls)
+        else:
+            states = await self.call(ctl.read_states, self.tapo, self.supported_controls)
+        self.control_states.update(states)
+
+    async def async_set_control(self, key: str, value: Any) -> None:
+        """Change a camera setting (wakes the camera)."""
+        control = ctl.BY_KEY[key]
+        try:
+            await self.call(control.write, self.tapo, value)
+        except Exception as err:
+            raise HomeAssistantError(f"The camera did not accept the change: {err}") from err
+        self.control_states[key] = value
+        self.async_update_listeners()
 
     async def _check_events(self) -> None:
         interval = self.options.get(CONF_EVENT_INTERVAL, DEFAULT_EVENT_INTERVAL)
@@ -319,6 +413,9 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if self.options.get(CONF_SNAPSHOT_ON_EVENT, DEFAULT_SNAPSHOT_ON_EVENT):
             await self.async_event_snapshot(det)
+            det.image = self.last_image
+        if self.archiver is not None:
+            self.archiver.enqueue(det)
 
         async_dispatcher_send(self.hass, self.signal("detection"), det)
         self.hass.bus.async_fire(
