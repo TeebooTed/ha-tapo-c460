@@ -1,13 +1,24 @@
 {
   "domain": "tapo_c460",
   "name": "Tapo C460 (Battery/Solar Camera)",
-  "codeowners": ["@TeebooTed"],
+  "codeowners": [
+    "@TeebooTed"
+  ],
   "config_flow": true,
-  "dependencies": ["camera", "web_rtc"],
+  "dependencies": [
+    "camera",
+    "http",
+    "web_rtc"
+  ],
   "documentation": "https://github.com/TeebooTed/ha-tapo-c460",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/TeebooTed/ha-tapo-c460/issues",
-  "loggers": ["pytapo", "custom_components.tapo_c460"],
-  "requirements": ["pytapo[webrtc]==3.4.43"],
-  "version": "0.2.0"
+  "loggers": [
+    "pytapo",
+    "custom_components.tapo_c460"
+  ],
+  "requirements": [
+    "pytapo[webrtc]==3.4.43"
+  ],
+  "version": "0.3.0"
 }

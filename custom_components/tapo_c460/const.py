@@ -20,6 +20,14 @@ CONF_SNAPSHOT_ON_EVENT = "snapshot_on_event"
 CONF_NOTIFY_SERVICE = "notify_service"
 CONF_NOTIFY_TYPES = "notify_types"
 CONF_STREAM_QUALITY = "stream_quality"
+CONF_NOTIFY_ENABLED = "notify_enabled"
+CONF_LIVE_VIEW = "live_view"
+CONF_LOCAL_FEED = "local_feed"
+
+LIVE_VIEW_DIRECT = "direct"  # pytapo answers the browser's WebRTC offer itself
+LIVE_VIEW_HA = "home_assistant"  # go2rtc/HLS read the local feed
+LIVE_VIEW_MODES = [LIVE_VIEW_DIRECT, LIVE_VIEW_HA]
+STREAM_QUALITIES = ["HD", "VGA"]
 
 DEFAULT_EVENT_INTERVAL = 60  # seconds between event-list checks
 DEFAULT_STATUS_INTERVAL = 900  # seconds between battery/status reads
@@ -29,6 +37,38 @@ DEFAULT_MOTION_RESET = 60  # seconds a motion binary sensor stays on
 DEFAULT_SNAPSHOT_ON_EVENT = True
 DEFAULT_NOTIFY_SERVICE = ""
 DEFAULT_STREAM_QUALITY = "HD"
+DEFAULT_NOTIFY_ENABLED = True
+DEFAULT_LIVE_VIEW = LIVE_VIEW_DIRECT
+DEFAULT_LOCAL_FEED = True
+
+DEFAULTS = {
+    CONF_EVENT_INTERVAL: DEFAULT_EVENT_INTERVAL,
+    CONF_MOTION_RESET: DEFAULT_MOTION_RESET,
+    CONF_SNAPSHOT_ON_EVENT: DEFAULT_SNAPSHOT_ON_EVENT,
+    CONF_STATUS_INTERVAL: DEFAULT_STATUS_INTERVAL,
+    CONF_MIN_BATTERY: DEFAULT_MIN_BATTERY,
+    CONF_SNAPSHOT_MAX_AGE: DEFAULT_SNAPSHOT_MAX_AGE,
+    CONF_LIVE_VIEW: DEFAULT_LIVE_VIEW,
+    CONF_STREAM_QUALITY: DEFAULT_STREAM_QUALITY,
+    CONF_LOCAL_FEED: DEFAULT_LOCAL_FEED,
+    CONF_NOTIFY_ENABLED: DEFAULT_NOTIFY_ENABLED,
+    CONF_NOTIFY_SERVICE: DEFAULT_NOTIFY_SERVICE,
+}
+
+# Settings screen layout: section -> option keys, in display order.
+OPTION_SECTIONS = {
+    "detections": [CONF_EVENT_INTERVAL, CONF_MOTION_RESET, CONF_SNAPSHOT_ON_EVENT],
+    "notifications": [CONF_NOTIFY_ENABLED, CONF_NOTIFY_SERVICE, CONF_NOTIFY_TYPES],
+    "live_view": [CONF_LIVE_VIEW, CONF_STREAM_QUALITY, CONF_LOCAL_FEED],
+    "battery": [CONF_STATUS_INTERVAL, CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE],
+}
+
+# Options applied on the fly. Changing any other option reloads the integration.
+LIVE_OPTIONS = {
+    CONF_EVENT_INTERVAL, CONF_MOTION_RESET, CONF_SNAPSHOT_ON_EVENT,
+    CONF_STATUS_INTERVAL, CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE,
+    CONF_STREAM_QUALITY, CONF_NOTIFY_ENABLED, CONF_NOTIFY_SERVICE, CONF_NOTIFY_TYPES,
+}
 
 MIN_EVENT_INTERVAL = 15
 
@@ -55,4 +95,4 @@ ALARM_TYPE_MAP: dict[int, str] = {
     6: EVENT_PERSON,  # reported by other Tapo users
 }
 
-PLATFORMS = ["camera", "event", "binary_sensor", "sensor", "button"]
+PLATFORMS = ["camera", "event", "binary_sensor", "sensor", "button", "switch", "select", "number"]

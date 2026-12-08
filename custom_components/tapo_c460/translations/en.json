@@ -3,43 +3,128 @@
     "step": {
       "user": {
         "title": "Tapo C460",
-        "description": "Enter the camera's local IP address and your TP-Link (Tapo app) account password. Give the camera a fixed IP in your router, and turn on Third-Party Compatibility in the Tapo app (Me > Tapo Lab or Third-Party Services). If the camera is asleep, open its live view in the Tapo app first to wake it.",
+        "description": "Before you start: give the camera a fixed IP address in your router, and turn on Third-Party Compatibility in the Tapo app (Me > Tapo Lab or Third-Party Services). If the camera is asleep, open its live view in the Tapo app to wake it, then submit.",
         "data": {
           "host": "IP address",
-          "cloud_password": "TP-Link cloud password"
+          "cloud_password": "TP-Link account password"
+        },
+        "data_description": {
+          "host": "The camera's address on your network, for example 192.168.1.50.",
+          "cloud_password": "The password you sign in to the Tapo app with. Battery cameras have no separate camera account."
+        }
+      },
+      "reconfigure": {
+        "title": "Change address or password",
+        "description": "Update the camera's IP address or your TP-Link password. Your settings, entities and history are kept.",
+        "data": {
+          "host": "IP address",
+          "cloud_password": "TP-Link account password"
+        },
+        "data_description": {
+          "host": "The camera's current address on your network.",
+          "cloud_password": "The password you sign in to the Tapo app with."
         }
       },
       "reauth_confirm": {
         "title": "Re-enter your TP-Link password",
-        "data": {"cloud_password": "TP-Link cloud password"}
+        "description": "The camera no longer accepts the saved password. This usually happens after you change your TP-Link account password.",
+        "data": {
+          "cloud_password": "TP-Link account password"
+        }
       }
     },
     "error": {
       "cannot_connect": "Could not reach the camera. Check the IP address, and wake the camera from the Tapo app.",
-      "invalid_auth": "The camera rejected the password. Use your TP-Link cloud account password.",
+      "invalid_auth": "The camera rejected the password. Use your TP-Link account (Tapo app) password.",
       "locked_out": "The camera has temporarily locked logins after failed attempts. Wait about 30 minutes and try again."
     },
     "abort": {
       "already_configured": "This camera is already set up.",
-      "reauth_successful": "Password updated."
+      "reauth_successful": "Password updated.",
+      "reconfigure_successful": "Camera details updated.",
+      "wrong_camera": "A different camera answered at that address. To add another camera, use Add device instead."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Tapo C460 options",
-        "description": "Each detection check briefly contacts the camera. Shorter intervals mean faster alerts and somewhat more battery use.",
-        "data": {
-          "event_interval": "Detection check interval",
-          "status_interval": "Battery/status check interval",
-          "snapshot_max_age": "Reuse a still image for up to",
-          "min_battery": "Pause background checks below this battery level (when not charging)",
-          "motion_reset": "Keep motion sensors on for",
-          "snapshot_on_event": "Grab a picture for each detection",
-          "stream_quality": "Live view quality",
-          "notify_service": "Send notifications with (optional)",
-          "notify_types": "Notify for these detection types"
+        "title": "Tapo C460 settings",
+        "description": "Changes take effect right away. Only changing the live view method or the local feed restarts the integration.",
+        "sections": {
+          "detections": {
+            "name": "Detections",
+            "description": "The camera doesn't send events to Home Assistant, so Home Assistant checks it for new detections. Detections are read from the camera's microSD card.",
+            "data": {
+              "event_interval": "Check for detections every",
+              "motion_reset": "Keep motion sensors on for",
+              "snapshot_on_event": "Save a picture of each detection"
+            },
+            "data_description": {
+              "event_interval": "Your worst-case alert delay. Shorter means faster alerts but more wake-ups and battery use. Minimum 15 s.",
+              "motion_reset": "How long the Motion and Person sensors stay on after a detection.",
+              "snapshot_on_event": "Uses the camera's thumbnail of the clip, or a live still if there isn't one. Notifications show this picture."
+            }
+          },
+          "notifications": {
+            "name": "Phone notifications",
+            "description": "Optional. The integration can notify you itself, or you can build your own automations on the Detection event entity.",
+            "data": {
+              "notify_enabled": "Send notifications",
+              "notify_service": "Notify with",
+              "notify_types": "Notify for"
+            },
+            "data_description": {
+              "notify_enabled": "Also available as a switch on the device page, to pause alerts while you're home.",
+              "notify_service": "Usually your phone's notify.mobile_app_... action. Leave empty to send none.",
+              "notify_types": "Detection types that trigger a notification."
+            }
+          },
+          "live_view": {
+            "name": "Live view",
+            "description": "The camera only wakes for live view while someone is watching.",
+            "data": {
+              "live_view": "Live view method",
+              "stream_quality": "Quality",
+              "local_feed": "Share the video with other Home Assistant features"
+            },
+            "data_description": {
+              "live_view": "Direct is fastest to start. Home Assistant streaming hands the video to Home Assistant's built-in go2rtc, which often copes better with remote access.",
+              "stream_quality": "HD is the camera's main stream. VGA uses less bandwidth.",
+              "local_feed": "Lets camera.record, HLS and other stream users read the video. It only opens the camera while something reads it. Always on with Home Assistant streaming. Don't turn on Preload stream for this camera: it would keep it awake."
+            }
+          },
+          "battery": {
+            "name": "Battery saving",
+            "description": "Limits how often Home Assistant wakes the camera in the background.",
+            "data": {
+              "status_interval": "Read battery and charging every",
+              "min_battery": "Battery saver below",
+              "snapshot_max_age": "Reuse a still image for up to"
+            },
+            "data_description": {
+              "status_interval": "Battery level and solar charging state change slowly; 15 minutes is plenty.",
+              "min_battery": "Below this level, and only while not charging, detection checks happen only with the battery reading. Live view still works.",
+              "snapshot_max_age": "Dashboards showing the camera picture won't wake it more often than this."
+            }
+          }
         }
+      }
+    }
+  },
+  "selector": {
+    "live_view": {
+      "options": {
+        "direct": "Direct (fastest start)",
+        "home_assistant": "Home Assistant streaming (go2rtc)"
+      }
+    },
+    "detection_type": {
+      "options": {
+        "motion": "Motion",
+        "person": "Person",
+        "vehicle": "Vehicle",
+        "pet": "Pet",
+        "detection": "Other detections"
       }
     }
   }

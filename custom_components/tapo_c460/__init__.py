@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
-from .const import CONF_CLOUD_PASSWORD, DOMAIN, MANUFACTURER, PLATFORMS
+from .const import CONF_CLOUD_PASSWORD, DEFAULTS, DOMAIN, LIVE_OPTIONS, MANUFACTURER, PLATFORMS
 from .coordinator import TapoC460Coordinator, create_client
+from .live import LiveFeed, LiveFeedView
 
 type TapoC460ConfigEntry = ConfigEntry[TapoC460Coordinator]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TapoC460ConfigEntry) -> bool:
     """Connect to the camera and set up entities."""
+    domain_data = hass.data.setdefault(DOMAIN, {"feeds": {}})
+    if not domain_data.get("view"):
+        hass.http.register_view(LiveFeedView(hass))
+        domain_data["view"] = True
+
     try:
         tapo = await hass.async_add_executor_job(
             create_client, hass, entry.data[CONF_HOST], entry.data[CONF_CLOUD_PASSWORD]
@@ -39,9 +47,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: TapoC460ConfigEntry) -> 
         model=info.get("device_model") or "C460",
         hw_version=info.get("hw_version"),
         sw_version=info.get("sw_version"),
-        configuration_url=None,
     )
     coordinator.device_id = device.id
+
+    coordinator.live_feed = LiveFeed(hass, coordinator)
+    domain_data["feeds"][entry.entry_id] = coordinator.live_feed
 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -49,10 +59,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: TapoC460ConfigEntry) -> 
     return True
 
 
+def changed_options(old: dict[str, Any], new: dict[str, Any]) -> set[str]:
+    old, new = {**DEFAULTS, **old}, {**DEFAULTS, **new}
+    return {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
+
+
 async def _async_options_updated(hass: HomeAssistant, entry: TapoC460ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+    coordinator = entry.runtime_data
+    changed = changed_options(coordinator.options, dict(entry.options))
+    if changed and changed <= LIVE_OPTIONS:
+        coordinator.apply_options(dict(entry.options))
+        return
+    if changed:
+        await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TapoC460ConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if ok:
+        feed = hass.data[DOMAIN]["feeds"].pop(entry.entry_id, None)
+        if feed is not None:
+            await feed.async_stop()
+    return ok

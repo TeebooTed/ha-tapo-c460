@@ -14,7 +14,7 @@ What you get:
 
 | Entity | What it does |
 |---|---|
-| `camera.<name>` | **Live view** (native WebRTC, video + audio) and a cached still image |
+| `camera.<name>` | **Live view** (video + audio) and a cached still image. Also a local video feed for `camera.record` and other Home Assistant stream features |
 | `event.<name>_detection` | Fires once per detection (`person`, `motion`, `vehicle`, `pet`, `detection`). Every one shows in the **Logbook** and History |
 | `binary_sensor.<name>_motion` | On for 60 s after any detection |
 | `binary_sensor.<name>_person` | On for 60 s after a person detection |
@@ -23,8 +23,14 @@ What you get:
 | `sensor.<name>_last_detection` / `_last_detection_type` | When and what |
 | `button.<name>_refresh_snapshot` | Grab a new still now |
 | `button.<name>_check_for_detections` | Check the camera now |
+| `switch.<name>_notifications` | Pause or resume the integration's phone notifications |
+| `select.<name>_live_view_quality` | HD or VGA |
+| `number.<name>_detection_check_interval` | How often to check for detections |
+| `number.<name>_battery_saver_below` | Battery level at which background checks slow down |
 
-It also fires a `tapo_c460_event` on the event bus for each detection, and can send a phone notification with the picture by itself (see Options).
+The last four are settings you can also change from a dashboard. They appear under *Configuration* on the device page and take effect immediately.
+
+It also fires a `tapo_c460_event` on the event bus for each detection, and can send a phone notification with the picture by itself (see *Settings*).
 
 ## Before you install
 
@@ -45,16 +51,62 @@ Then: *Settings > Devices & services > Add integration > Tapo C460*. Enter the I
 
 Requires Home Assistant 2025.4 or newer. Live view needs `ffmpeg`, which Home Assistant OS and the Container image already include.
 
-## Options
+## Settings
 
-*Settings > Devices & services > Tapo C460 > Configure*
+*Settings > Devices & services > Tapo C460 > ⚙ (Configure)*. Settings are grouped into sections, each with a short explanation under every field. Changes take effect immediately. Only changing the live view method or the local feed restarts the integration.
 
-- **Detection check interval** (default 60 s, min 15 s). The camera doesn't push events to third parties, so Home Assistant asks it. This is your worst-case alert delay. Shorter is faster but wakes the camera more.
-- **Battery/status check interval** (default 15 min).
-- **Reuse a still image for up to** (default 10 min). Dashboards asking for pictures won't wake the camera more often than this.
-- **Pause background checks below** (default 20 %). Below this level, and only when not charging, detection checks happen only with the status check. Live view and buttons still work.
-- **Grab a picture for each detection** (on). Uses the thumbnail the camera saved for that clip, or a live still if there isn't one.
-- **Send notifications with**: pick a `notify.mobile_app_…` service and which detection types to notify for. The notification includes the detection picture.
+**Detections**
+
+- **Check for detections every** (default 60 s, minimum 15 s). The camera doesn't push events to third parties, so Home Assistant asks it. This is your worst-case alert delay. Shorter is faster but wakes the camera more.
+- **Keep motion sensors on for** (default 60 s).
+- **Save a picture of each detection** (on). Uses the thumbnail the camera saved for that clip, or a live still if there isn't one.
+
+**Phone notifications**
+
+- **Send notifications** (on). Also a switch on the device page, to pause alerts while you're home.
+- **Notify with**: pick your phone's `notify.mobile_app_…` action. Leave it empty to send none.
+- **Notify for**: which detection types send a notification. The notification includes the detection picture.
+
+**Live view** (see *Live view* below)
+
+- **Live view method**: *Direct* (default) or *Home Assistant streaming*.
+- **Quality**: HD or VGA.
+- **Share the video with other Home Assistant features** (on).
+
+**Battery saving** (collapsed by default)
+
+- **Read battery and charging every** (default 15 min).
+- **Battery saver below** (default 20 %). Below this level, and only while not charging, detection checks happen only with the battery reading. Live view and buttons still work.
+- **Reuse a still image for up to** (default 10 min). Dashboards showing the camera picture won't wake it more often than this.
+
+**Other places to change things**
+
+- **Changed IP address or TP-Link password?** Use *⋮ > Reconfigure* on the integration's entry. Settings, entities and history are kept, and it checks that the same camera answers.
+- **Something not working?** *⋮ > Download diagnostics* gives a file with the camera's replies (battery fields, detection numbers, live feed state), with passwords and MAC addresses removed. Attach it to an issue.
+
+## Live view
+
+The camera only wakes for live view while someone is watching. There are two ways to play it:
+
+| Live view method | How it works | Best for |
+|---|---|---|
+| **Direct** (default) | The integration answers the browser's WebRTC request itself, straight from the camera. | Fastest start on your home network |
+| **Home Assistant streaming** | Home Assistant's built-in go2rtc plays the integration's local feed. | Remote access (Nabu Casa, reverse proxy), and if Direct won't connect on some device |
+
+**The local feed.** In both modes the integration also offers the camera's video as a local stream (H.264 + AAC) inside Home Assistant. Home Assistant uses it for HLS playback, for `camera.record`, and in *Home Assistant streaming* mode for WebRTC. It opens the camera only while something reads it, several readers share one camera session, and it closes about 10 s after the last reader leaves. It requires a Home Assistant login: Home Assistant's own stream reader gets a signed link.
+
+Record a clip from the live stream:
+
+```yaml
+action: camera.record
+target:
+  entity_id: camera.backyard
+data:
+  filename: /media/backyard_{{ now().strftime('%Y%m%d_%H%M%S') }}.mp4
+  duration: 20
+```
+
+Don't turn on **Preload stream** in the camera entity's settings. It keeps the stream open all the time, which keeps the camera awake and drains the battery. For the same reason, don't add the C460 to 24/7 video software such as Frigate.
 
 ## Automation example
 
@@ -110,8 +162,8 @@ Set `local_only: false` only if the phone has to reach Home Assistant from outsi
 - **Alerts are polled, not instant.** Expect a delay of up to the check interval. The camera only notices motion when its PIR sensor wakes it, same as in the Tapo app.
 - **A check right after motion can miss the clip.** In one test, *Check for detections* was pressed about 6–7 s after a motion event and found nothing new. The next scheduled check, about 1 min 47 s after the event, found it (type `person`). The clip probably isn't in the camera's recording index yet that soon after the event. Each check looks back 3 × the detection interval + 300 s, so a clip that shows up late is still picked up by a later check. If you trigger a check from an automation, wait about 60 s first (see *Push-triggered checks* below). One event isn't proof, so adjust the delay if needed.
 - **Live view wakes the camera** and uses battery while open. Close the stream when you're done.
-- **Remote live view.** On your home network it just works. From outside (e.g. Nabu Casa or a reverse proxy), WebRTC may need a TURN server. Home Assistant's configured STUN/TURN servers are passed through automatically.
-- **Detection types.** The camera reports a number per detection. Only `6 = person` is confirmed by other Tapo users. `2 = motion` was a guess, but it was also seen for a real motion event on firmware 1.2.2 (Build 260416): the Tapo app notification for that event said "Motion Detected". Anything else is reported as `detection`, and Home Assistant's log shows a line like `Unmapped alarm_type 9 …` the first time it sees a new number. The *Last detection type* sensor lists unmapped numbers too. Walk in front of the camera, note the number, and add it to `ALARM_TYPE_MAP` in `const.py`.
+- **Remote live view.** On your home network it just works. From outside (e.g. Nabu Casa or a reverse proxy), Direct WebRTC may need a TURN server; Home Assistant's configured STUN/TURN servers are passed through automatically. If it still won't connect, switch the live view method to *Home Assistant streaming*.
+- **Detection types.** The camera reports a number per detection. Only `6 = person` is confirmed by other Tapo users. `2 = motion` was a guess, but it was also seen for a real motion event on firmware 1.2.2 (Build 260416): the Tapo app notification for that event said "Motion Detected". Both are in `ALARM_TYPE_MAP`. Anything else is reported as `detection`, and Home Assistant's log shows a line like `Unmapped alarm_type 9 …` the first time it sees a new number. The *Last detection type* sensor lists unmapped numbers too. Walk in front of the camera, note the number, and add it to `ALARM_TYPE_MAP` in `const.py`.
 - **Battery field names** differ between firmware versions. If the battery sensor stays *unknown*, open its attributes: `raw_status` shows what the camera sent, and the key names can be added in `coordinator.py`.
 - **Charging sensor.** On firmware 1.2.2 the C460 reports the charging state as `battery_charging` (for example `"NORMAL"`) and the power source as `power_mode` (`"SOLAR"`), inside the battery status reply. `battery_charging` is in `CHARGING_KEYS` in `coordinator.py`, and the *Charging* sensor shows the camera's value as-is. The meaning of `NORMAL` isn't documented, so it isn't translated into charging or not charging. The low-battery pause only treats values like `charging`, `on` or `true` as charging, so with `NORMAL` it relies on the battery percentage alone.
 - Too many wrong passwords and the camera locks logins for about 30 minutes.
@@ -131,7 +183,8 @@ The C460 sleeps to save power. It doesn't push detections to third parties, so t
 
 - Longer **Detection check interval** = fewer wake-ups, but a longer worst-case alert delay. The default is 60 s (minimum 15 s).
 - The **Battery/status check interval** (default 15 min) is the only background check that reads the battery.
-- **Pause background checks below** stops background detection checks at low battery (unless charging).
+- **Battery saver below** slows background detection checks at low battery (unless charging).
+- The **local feed** only opens the camera while something reads it. Don't turn on *Preload stream* for this camera.
 - **Push-triggered checks** (above) let you keep the scheduled interval long and still check soon after a real Tapo alert reaches Home Assistant.
 - Running the core TP-Link integration on the same camera adds its own traffic to the camera.
 - Measured battery drain over time isn't published yet.
@@ -145,7 +198,8 @@ The C460 sleeps to save power. It doesn't push detections to third parties, so t
 | No detection events | Make sure a microSD card is inserted and detection recording is on. See *Before you install*. |
 | A check right after motion finds nothing | The clip may not be in the recording index yet. Wait about 60 s before a triggered check (see *Push-triggered checks*). |
 | Battery sensor is *unknown* | Open its attributes and look at `raw_status`; see *Battery field names* under *Things to know*. |
-| Live view doesn't load from outside your network | WebRTC may need a TURN server; see *Remote live view*. |
+| Live view doesn't load from outside your network | Switch *Live view method* to *Home Assistant streaming*, or see *Remote live view*. |
+| Camera IP or password changed | *⋮ > Reconfigure* on the integration entry. |
 
 For other problems, [open an issue](https://github.com/TeebooTed/ha-tapo-c460/issues). Please remove passwords, IP addresses, MAC addresses and webhook IDs from logs and screenshots first.
 
@@ -164,7 +218,8 @@ Built with AI assistance and tested on real hardware by the maintainer.
 ## How it works
 
 - Login and polling: [`pytapo`](https://github.com/JurajNyiri/pytapo) (`getBasicInfo`, `getBatteryStatus`, `getEvents`).
-- Live view: `pytapo`'s native WebRTC session reads the camera's proprietary stream on port 8800 and hands it to the browser through Home Assistant's camera WebRTC API.
+- Live view (Direct): `pytapo`'s native WebRTC session reads the camera's proprietary stream on port 8800 and hands it to the browser through Home Assistant's camera WebRTC API.
+- Local feed: `pytapo`'s `Streamer` reads the same stream and ffmpeg turns it into MPEG-TS (video copied, audio converted to AAC). The integration serves it at an authenticated Home Assistant URL that is the camera entity's stream source.
 - Stills: `pytapo`'s snapshot request on the media port (a JPEG straight from the camera, no ffmpeg).
 
 ## Tests
@@ -174,7 +229,7 @@ pip install pytest-homeassistant-custom-component "pytapo[webrtc]==3.4.43" PyTur
 pytest
 ```
 
-The tests use a fake camera. They cover setup, the config flow, de-duplication, unknown detection types, notifications, still-image caching, low-battery behaviour and the WebRTC signalling.
+The tests use a fake camera. They cover setup, the config, reconfigure and settings flows, settings applied without a reload, the dashboard controls, de-duplication, unknown detection types, notifications, still-image caching, low-battery behaviour, the WebRTC signalling, both live view modes, the local feed (login required, shared between readers, closed when idle) and diagnostics.
 
 ## License
 

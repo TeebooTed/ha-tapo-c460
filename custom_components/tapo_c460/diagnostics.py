@@ -1,0 +1,38 @@
+"""Diagnostics download (Settings > Devices & services > ... > Download diagnostics)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.core import HomeAssistant
+
+from . import TapoC460ConfigEntry
+from .const import CONF_CLOUD_PASSWORD
+
+TO_REDACT = {CONF_CLOUD_PASSWORD, "mac", "ip", "ssid", "bssid", "dev_id", "hw_id",
+             "oem_id", "longitude", "latitude", "public_ip"}
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: TapoC460ConfigEntry
+) -> dict[str, Any]:
+    c = entry.runtime_data
+    det = c.last_detection
+    feed = c.live_feed
+    return {
+        "entry": {"data": async_redact_data(dict(entry.data), TO_REDACT),
+                  "options": dict(entry.options)},
+        "basic_info": async_redact_data(c.basic_info, TO_REDACT),
+        "status_raw": async_redact_data(c.status_raw, TO_REDACT),
+        "battery_percent": c.battery_percent,
+        "charging": c.charging,
+        "battery_saver_active": c.battery_low,
+        "last_update_success": c.last_update_success,
+        "last_detection": None if det is None else {
+            "type": det.type, "alarm_type": det.alarm_type, "start": det.start.isoformat(),
+            "raw": det.raw},
+        "unmapped_alarm_types": sorted(c.unknown_alarm_types),
+        "live_feed": None if feed is None else {"active": feed.active, "readers": feed.readers},
+        "camera_entity_id": c.camera_entity_id,
+    }

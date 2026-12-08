@@ -23,14 +23,18 @@ from .const import (
     CONF_CLOUD_PASSWORD,
     CONF_EVENT_INTERVAL,
     CONF_MIN_BATTERY,
+    CONF_NOTIFY_ENABLED,
     CONF_NOTIFY_SERVICE,
     CONF_NOTIFY_TYPES,
+    CONF_STREAM_QUALITY,
     CONF_SNAPSHOT_MAX_AGE,
     CONF_SNAPSHOT_ON_EVENT,
     CONF_STATUS_INTERVAL,
     DEFAULT_EVENT_INTERVAL,
     DEFAULT_MIN_BATTERY,
+    DEFAULT_NOTIFY_ENABLED,
     DEFAULT_NOTIFY_SERVICE,
+    DEFAULT_STREAM_QUALITY,
     DEFAULT_SNAPSHOT_MAX_AGE,
     DEFAULT_SNAPSHOT_ON_EVENT,
     DEFAULT_STATUS_INTERVAL,
@@ -154,6 +158,21 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self.device_id: str | None = None  # set by __init__ after device registry
         self.camera_entity_id: str | None = None  # set by the camera entity
+        self.live_feed = None  # LiveFeed, set by __init__
+
+    # ---- settings ------------------------------------------------------
+
+    @property
+    def stream_quality(self) -> str:
+        return self.options.get(CONF_STREAM_QUALITY, DEFAULT_STREAM_QUALITY)
+
+    def apply_options(self, options: dict[str, Any]) -> None:
+        """Take changed settings into use without restarting anything."""
+        self.options = {**options}
+        self.update_interval = timedelta(
+            seconds=self.options.get(CONF_EVENT_INTERVAL, DEFAULT_EVENT_INTERVAL)
+        )
+        self.async_update_listeners()
 
     # ---- helpers -------------------------------------------------------
 
@@ -308,6 +327,8 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._notify(det)
 
     async def _notify(self, det: Detection) -> None:
+        if not self.options.get(CONF_NOTIFY_ENABLED, DEFAULT_NOTIFY_ENABLED):
+            return
         service = (self.options.get(CONF_NOTIFY_SERVICE) or DEFAULT_NOTIFY_SERVICE).strip()
         if not service:
             return
