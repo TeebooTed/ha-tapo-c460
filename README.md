@@ -1,16 +1,40 @@
-<p align="center"><img src="custom_components/tapo_c460/brand/icon.png" alt="nDessk" width="96"></p>
+<p align="center"><img src="docs/assets/banner.png" alt="Tapo C460 banner" width="100%"></p>
 
-# Tapo C460 for Home Assistant
+<h1 align="center">Tapo C460 for Home Assistant</h1>
 
-**nDessk is a project of TeebooTed.**
+<p align="center"><strong>Local control, live view and detection events for the battery/solar TP-Link Tapo C460, with no cloud and no RTSP.</strong></p>
 
-[![Validate](https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/validate.yml/badge.svg)](https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/validate.yml)
-[![Tests](https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/tests.yml/badge.svg)](https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/tests.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+<p align="center">A project of nDessk</p>
 
-A custom integration for TP-Link's battery/solar Tapo C460. The camera has no RTSP or ONVIF, so this integration talks to it the way the Tapo app does: over its local API (port 443) and its media port (8800). Nothing goes through TP-Link's cloud.
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/TeebooTed/ha-tapo-c460"></a>
+  <a href="https://github.com/TeebooTed/ha-tapo-c460/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/TeebooTed/ha-tapo-c460"></a>
+  <a href="custom_components/tapo_c460"><img alt="Language: Python" src="https://img.shields.io/github/languages/top/TeebooTed/ha-tapo-c460?logo=python&amp;logoColor=white"></a>
+  <a href="https://hacs.xyz/docs/faq/custom_repositories/"><img alt="HACS: Custom repository" src="https://img.shields.io/badge/HACS-Custom%20repository-41BDF5?logo=homeassistantcommunitystore&amp;logoColor=white"></a>
+  <a href="https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/validate.yml"><img alt="Validate" src="https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/validate.yml/badge.svg"></a>
+  <a href="https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/tests.yml/badge.svg"></a>
+</p>
 
-What you get:
+**Contents:** [Overview](#overview) · [Features](#features) · [Quick start](#quick-start) · [Configuration](#configuration) · [Usage](#usage) · [How it works](#how-it-works) · [Project structure](#project-structure) · [Good to know](#good-to-know) · [Development](#development) · [Roadmap](#roadmap) · [Contributing](#contributing) · [License](#license) · [Acknowledgements](#acknowledgements)
+
+## Overview
+
+This is a custom Home Assistant integration for TP-Link's battery/solar Tapo C460. The camera has no RTSP or ONVIF, so this integration talks to it the way the Tapo app does: over its local API (port 443) and its media port (8800). Nothing goes through TP-Link's cloud.
+
+Because the camera sleeps to save power, the integration is built around that: it asks the camera for detections on a schedule you control, only opens the video stream while something is watching, and only creates the controls your camera firmware supports. See [Battery impact](#battery-impact).
+
+## Features
+
+- **Live view** with video and audio, two playback methods, HD or VGA quality, and a cached still image.
+- **Detection events** (`person`, `motion`, `vehicle`, `pet`, `detection`) in the Logbook and History, plus a `tapo_c460_event` on the Home Assistant event bus.
+- **Phone notifications with the detection picture**, built in, with a choice of detection types.
+- **Battery and charging sensors**, and a battery saver that slows background checks when the battery is low.
+- **Camera controls** as entities: privacy mode, siren, spotlight, detection types, motion sensor sensitivity and night vision.
+- **Optional saving of detection clips** from the camera's microSD card to a folder such as a NAS, with loop-style cleanup.
+- **microSD status** and **Repairs** entries that explain what to fix.
+- **Diagnostics download** with passwords and MAC addresses removed.
+
+### Entities
 
 | Entity | What it does |
 |---|---|
@@ -30,36 +54,55 @@ What you get:
 | `sensor.<name>_microsd_card` | Card status (`normal`, `offline`, ...) with total and free space |
 | Camera controls | Privacy mode, siren, spotlight, detection types, motion sensor sensitivity, night vision. See *Camera controls* |
 | `sensor.<name>_last_saved_clip` / `_saved_footage` | Only when *Save detection clips* is on. See *Saving detection clips* |
-| `select.<name>_mode` | Home / Away / Night / Off. See *Modes* |
-| `sensor.<name>_battery_use_per_day`, `_solar_charge_per_day`, `_battery_days_left_without_sun` | See *Battery and solar insight* |
+| `select.<name>_mode` | Home / Away / Night / Off. See [Modes](#modes) |
+| `sensor.<name>_battery_use_per_day`, `_solar_charge_per_day`, `_battery_days_left_without_sun` | See [Battery and solar insight](#battery-and-solar-insight) |
 | `sensor.<name>_wi_fi_signal` | Wi-Fi signal in dBm, if the camera reports it |
 
 The notification, quality, interval and battery saver controls are integration settings you can also change from a dashboard. They appear under *Configuration* on the device page and take effect immediately.
 
-It also fires a `tapo_c460_event` on the event bus for each detection, and can send a phone notification with the picture by itself (see *Settings*).
+It also fires a `tapo_c460_event` on the event bus for each detection, and can send a phone notification with the picture by itself (see [Configuration](#configuration)).
 
-## Before you install
+## Quick start
+
+### Requirements
+
+- Home Assistant 2025.4 or newer (from `hacs.json`).
+- A Tapo C460 battery/solar camera on your local network.
+- `ffmpeg` for live view. Home Assistant OS and the Container image already include it.
+- The [`pytapo`](https://github.com/JurajNyiri/pytapo) library (`pytapo[webrtc]==3.4.43`), which Home Assistant installs automatically from the integration manifest.
+
+### Before you install
 
 1. **Fixed IP.** Give the camera a DHCP reservation in your router.
 2. **Third-Party Compatibility.** In the Tapo app, turn it on: *Me > Tapo Lab* (or *Third-Party Services*) *> Third-Party Compatibility*.
 3. **microSD card.** Detections are read from the camera's recording index, so the camera needs a card and detection recording turned on. Without a card, live view and battery still work but no detections arrive.
 4. **Your TP-Link account password** (the one for the Tapo app). There is no separate camera account on battery models.
 
-## Install
+### Install
 
-**Marketplace (Home Assistant 2026.11 and newer, which has HACS built in):** go to *Settings > Marketplace*, select **Add from link**, and enter `https://github.com/TeebooTed/ha-tapo-c460`. Then open **Tapo C460** and select *Install*. Adding a custom repository this way requires connecting a GitHub account. See the [2026.11 release notes](https://www.home-assistant.io/blog/2026/11/04/release-202611/).
+**Option 1: HACS custom repository**
 
-**HACS (installed as a custom integration on older versions):** HACS > ⋮ > Custom repositories > add this repo as *Integration*, install **Tapo C460**, restart Home Assistant.
+1. In Home Assistant, open **HACS**.
+2. Open the menu (⋮) in the top right and choose **Custom repositories**.
+3. Paste `https://github.com/TeebooTed/ha-tapo-c460` as the repository and choose **Integration** as the type, then select **Add**.
+4. Find **Tapo C460** in HACS, select it and download it.
+5. Restart Home Assistant.
 
-**Manual:** copy `custom_components/tapo_c460` into your `config/custom_components/` folder and restart.
+**Option 2: Home Assistant Marketplace (Home Assistant 2026.11 and newer, which has HACS built in):** go to *Settings > Marketplace*, select **Add from link**, and enter `https://github.com/TeebooTed/ha-tapo-c460`. Then open **Tapo C460** and select *Install*. Adding a custom repository this way requires connecting a GitHub account. See the [2026.11 release notes](https://www.home-assistant.io/blog/2026/11/04/release-202611/).
 
-Then: Home Assistant usually finds the camera by itself and shows **Tapo camera found** under *Settings > Devices & services*; select *Add* and enter your password. If it doesn't, use *Add integration > Tapo C460*. Enter the IP and password. If it can't connect, the camera is probably asleep: open its live view in the Tapo app once, then try again.
+**Option 3: Manual**
 
-Requires Home Assistant 2025.4 or newer. Live view needs `ffmpeg`, which Home Assistant OS and the Container image already include.
+1. Download this repository (or the [latest release](https://github.com/TeebooTed/ha-tapo-c460/releases/latest)).
+2. Copy the `custom_components/tapo_c460` folder into the `custom_components` folder of your Home Assistant configuration directory.
+3. Restart Home Assistant.
 
-## Settings
+### Add the camera
 
-*Settings > Devices & services > Tapo C460 > ⚙ (Configure)*. Settings are grouped into sections, each with a short explanation under every field. Changes take effect immediately. Only changing the live view method or the local feed restarts the integration.
+Home Assistant usually finds the camera by itself and shows **Tapo camera found** under *Settings > Devices & services*; select *Add* and enter your password. If it doesn't, go to *Settings > Devices & services > Add integration > Tapo C460*. Enter the camera's IP address and your TP-Link account password. If it can't connect, the camera is probably asleep: open its live view in the Tapo app once, then try again.
+
+## Configuration
+
+Open *Settings > Devices & services > Tapo C460 > ⚙ (Configure)*. Settings are grouped into sections, each with a short explanation under every field. Changes take effect immediately. Only changing the live view method or the local feed restarts the integration.
 
 **Detections**
 
@@ -73,9 +116,9 @@ Requires Home Assistant 2025.4 or newer. Live view needs `ffmpeg`, which Home As
 - **Notify with**: pick your phone's `notify.mobile_app_…` action. Leave it empty to send none.
 - **Notify for**: which detection types send a notification. The notification includes the detection picture.
 - **Wait between notifications** (default 60 s). Detections within this time after a notification don't notify you again (they're still logged).
-- **Add buttons to notifications** (on). See *Notifications*.
+- **Add buttons to notifications** (on). See [Notifications](#notifications).
 
-**Modes** (collapsed by default; see *Modes*)
+**Modes** (see [Modes](#modes))
 
 - **Follow these people** (optional), **Night starts** / **Night ends**.
 - For Home, Away and Night: **notifications**, **privacy mode**, and **check every**.
@@ -103,14 +146,16 @@ Requires Home Assistant 2025.4 or newer. Live view needs `ffmpeg`, which Home As
 - **Camera got a new IP address?** Home Assistant notices on its own (from your network's DHCP) and updates it. **Changed your TP-Link password,** or the address wasn't picked up? Use *⋮ > Reconfigure* on the integration's entry. Settings, entities and history are kept, and it checks that the same camera answers.
 - **Something not working?** *⋮ > Download diagnostics* gives a file with the camera's replies (battery fields, detection numbers, live feed state), with passwords and MAC addresses removed. Attach it to an issue.
 
-## Notifications
+## Usage
 
-Pick your phone under *Settings > Phone notifications* and you'll get a notification with the detection picture. Two things keep them useful:
+### Notifications
+
+Pick your phone under *Phone notifications* in the integration's settings and you'll get a notification with the detection picture. Two things keep them useful:
 
 - **Wait between notifications** (default 60 s) stops a burst of alerts when someone walks back and forth.
 - **Buttons on the notification** (Home Assistant phone app): **View live** opens the camera, **Sound siren** sounds it (if your camera has one), **Pause alerts 1 h** silences alerts for an hour. The pause shows as `paused_until` on the *Notifications* switch, and turning the switch on again ends it.
 
-## Modes
+### Modes
 
 The **Mode** control on the device page switches the camera between **Home**, **Away** and **Night**. Each mode works like a scene: it sets, once, whether you get notifications, whether privacy mode is on, and how often the camera is checked for detections. You can still change any of those by hand afterwards; the next mode change sets them again. **Off** leaves everything as it is.
 
@@ -120,11 +165,11 @@ The **Mode** control on the device page switches the camera between **Home**, **
 | Away (default) | on | off | 2 min |
 | Night (default) | on | off | 60 s |
 
-Change these under *Settings > Modes*. A mode's check interval is your alert delay while it's active (plus a little, as noted above), so the defaults mean roughly a 1-2 minute delay. Tighten a mode's interval for faster alerts at some battery cost, or loosen it to save battery.
+Change these in the *Modes* section of the integration's settings (see [Configuration](#configuration)). A mode's check interval is your alert delay while it's active (plus a little, as noted above), so the defaults mean roughly a 1-2 minute delay. Tighten a mode's interval for faster alerts at some battery cost, or loosen it to save battery. A mode only applies once you pick it with the **Mode** control or let the camera follow people; until then, the **Check for detections every** setting (default 60 s) is used.
 
 **Switch automatically:** choose people (or device trackers, zones, occupancy sensors) under *Follow these people*. The camera goes to Away when none of them is home, otherwise Home, or Night between the night times. To keep several cameras in the same mode, including a Kasa EC70, use the *keep modes in sync* blueprint below.
 
-## Battery and solar insight
+### Battery and solar insight
 
 Every battery reading is kept for 14 days (in Home Assistant's storage, so it survives restarts). From it the integration works out:
 
@@ -134,7 +179,7 @@ Every battery reading is kept for 14 days (in Home Assistant's storage, so it su
 
 They need about 12 hours of readings before they show a value. Useful in winter, and for checking whether a shorter check interval or saving clips is sustainable.
 
-## Live view
+### Live view
 
 The camera only wakes for live view while someone is watching. There are two ways to play it:
 
@@ -158,7 +203,7 @@ data:
 
 Don't turn on **Preload stream** in the camera entity's settings. It keeps the stream open all the time, which keeps the camera awake and drains the battery. For the same reason, don't add the C460 to 24/7 video software such as Frigate.
 
-## Camera controls
+### Camera controls
 
 The camera's own settings appear as entities, so you can change them from a dashboard or an automation instead of the Tapo app:
 
@@ -173,7 +218,7 @@ The camera's own settings appear as entities, so you can change them from a dash
 
 Battery firmware doesn't support every command, so the integration tries each one at start-up and **only creates the controls your camera answers**. Their states are re-read with the battery reading (every 15 minutes by default), so they don't wake the camera more often. Changing one wakes the camera once.
 
-## Saving detection clips
+### Saving detection clips
 
 The camera records a clip to its microSD card for every detection. Turn on *Save detection clips* and the integration copies each one to a folder, such as your NAS. You keep the footage even if the camera or its card is stolen, and the clips show up under **Media > My media** next to your other cameras.
 
@@ -186,7 +231,7 @@ The camera records a clip to its microSD card for every detection. Turn on *Save
 
 For a NAS, add it first under *Settings > System > Storage > Add network storage* (usage: Media).
 
-## Repairs
+### Repairs
 
 Problems that need your attention appear under *Settings > System > Repairs*, with what to check. Each clears by itself once the problem is gone:
 
@@ -195,7 +240,7 @@ Problems that need your attention appear under *Settings > System > Repairs*, wi
 - **Camera not answering**: no answer for 2 hours (flat battery, out of Wi-Fi range, or a new IP address).
 - **Can't save detection clips**: the clip folder isn't writable, for example the NAS is offline.
 
-## Blueprints and dashboard
+### Blueprints and dashboard
 
 Ready-made automations. Select a button to import one into Home Assistant, then fill in the form:
 
@@ -207,7 +252,7 @@ Ready-made automations. Select a button to import one into Home Assistant, then 
 
 **Dashboard card:** [`dashboards/tapo_c460_card.yaml`](dashboards/tapo_c460_card.yaml) is a ready card with live view, the mode, alert/privacy/siren/light buttons, battery and solar, detections and a 24-hour log. Edit a dashboard, *Add card > Manual*, paste it, and replace `backyard` with your camera's name.
 
-## Automation example
+### Automation example
 
 If you'd rather write your own notification automation in YAML:
 
@@ -228,7 +273,7 @@ actions:
         image: /api/camera_proxy/camera.backyard
 ```
 
-## Push-triggered checks
+### Push-triggered checks
 
 *Also available as a blueprint (above).*
 
@@ -256,21 +301,74 @@ actions:
 mode: queued
 ```
 
-Set `local_only: false` only if the phone has to reach Home Assistant from outside your home network, for example over a VPN such as Tailscale.
+Set `local_only: false` only if the phone has to reach Home Assistant from outside your home network, for example over a VPN.
 
-## Things to know
+## How it works
+
+- Login and polling: [`pytapo`](https://github.com/JurajNyiri/pytapo) (`getBasicInfo`, `getBatteryStatus`, `getEvents`).
+- Live view (Direct): `pytapo`'s native WebRTC session reads the camera's proprietary stream on port 8800 and hands it to the browser through Home Assistant's camera WebRTC API.
+- Local feed: `pytapo`'s `Streamer` reads the same stream and ffmpeg turns it into MPEG-TS (video copied, audio converted to AAC). The integration serves it at an authenticated Home Assistant URL that is the camera entity's stream source.
+- Stills: `pytapo`'s snapshot request on the media port (a JPEG straight from the camera, no ffmpeg).
+- Camera controls: `pytapo`'s get/set commands (`getLensMaskConfig`, `startManualAlarm`, `getDetectionConfig`, `getPirSensitivity`, `getNightVisionModeConfig`, ...), probed once at start-up.
+- Saved clips: `pytapo`'s `getRecordings` finds the clip on the card and its `Downloader` fetches it with the same request the Tapo app uses.
+
+All camera access is local. Nothing is sent to TP-Link's cloud.
+
+## Project structure
+
+```text
+ha-tapo-c460/
+├── custom_components/tapo_c460/
+│   ├── __init__.py        # Integration setup and teardown
+│   ├── manifest.json      # Domain, requirements and version
+│   ├── config_flow.py     # Setup, reconfigure and settings (options) flows
+│   ├── coordinator.py     # Camera connection, polling and event dispatch
+│   ├── camera.py          # Camera entity: live view, stills, local feed source
+│   ├── live.py            # Local MPEG-TS feed served to Home Assistant
+│   ├── archive.py         # Copies detection clips from the microSD card to a folder
+│   ├── controls.py        # Camera settings exposed as entities
+│   ├── insight.py         # Battery and solar insight (daily use, charge, days left)
+│   ├── issues.py          # Repairs entries
+│   ├── media_source.py    # Media browser for saved detection clips
+│   ├── modes.py           # Home / Away / Night modes, following presence
+│   ├── diagnostics.py     # Diagnostics download
+│   ├── event.py           # Detection event entity
+│   ├── binary_sensor.py   # Motion and person sensors
+│   ├── sensor.py          # Battery, charging, last detection, microSD, saved clips
+│   ├── button.py          # Refresh snapshot, check for detections
+│   ├── switch.py          # Notifications switch, plus camera switches defined in controls.py
+│   ├── select.py          # Live view quality, plus camera selects (night vision)
+│   ├── number.py          # Check interval, battery saver, plus camera numbers (sensitivity)
+│   ├── siren.py           # Siren entity
+│   ├── entity.py          # Shared base entity
+│   ├── const.py           # Options, defaults and detection type mapping
+│   ├── strings.json       # UI strings
+│   ├── translations/      # English translation
+│   └── brand/             # Integration icons
+├── blueprints/automation/ # Ready-made automations (import buttons in this README)
+├── dashboards/            # Example dashboard card
+├── docs/assets/           # Banner and social preview graphics
+├── tests/                 # Pytest suite using a fake camera
+├── .github/workflows/     # HACS/hassfest validation and test workflows
+├── hacs.json              # HACS metadata (minimum Home Assistant version)
+├── pytest.ini
+├── LICENSE
+└── README.md
+```
+
+## Good to know
 
 - **Alerts are polled, not instant.** Expect a delay of roughly the active check interval, occasionally a bit more because the camera exposes a detection only after it finishes writing the clip. With the default Home mode that is about 2 minutes. The camera only notices motion when its PIR sensor wakes it, same as in the Tapo app.
 - **A check right after motion can miss the clip.** In one test, *Check for detections* was pressed about 6–7 s after a motion event and found nothing new. The next scheduled check, about 1 min 47 s after the event, found it (type `person`). The clip probably isn't in the camera's recording index yet that soon after the event. Each check looks back 3 × the detection interval + 300 s, so a clip that shows up late is still picked up by a later check. If you trigger a check from an automation, wait about 60 s first (see *Push-triggered checks* below). One event isn't proof, so adjust the delay if needed.
 - **Live view wakes the camera** and uses battery while open. Close the stream when you're done.
 - **Remote live view.** On your home network it just works. From outside (e.g. Nabu Casa or a reverse proxy), Direct WebRTC may need a TURN server; Home Assistant's configured STUN/TURN servers are passed through automatically. If it still won't connect, switch the live view method to *Home Assistant streaming*.
-- **Detection types.** The camera reports a number per detection. `2 = motion` and `6 = person` are both confirmed by real events on firmware 1.2.2 (Build 260416), from samples collected Dec 7–8, 2026. No unmapped numbers were seen in those samples. Both are in `ALARM_TYPE_MAP`. Anything else is reported as `detection`, and Home Assistant's log shows a line like `Unmapped alarm_type 9 …` the first time it sees a new number. The *Last detection type* sensor lists unmapped numbers too. Walk in front of the camera, note the number, and add it to `ALARM_TYPE_MAP` in `const.py`.
+- **Detection types.** The camera reports a number per detection. `2 = motion` and `6 = person` are both confirmed by real events on firmware 1.2.2 (Build 260416), from samples collected Dec 7–8, 2026. No unmapped numbers were seen in those samples. Both are in `ALARM_TYPE_MAP`. Anything else is reported as `detection`, and Home Assistant's log shows a line like `Unmapped alarm_type 9 …` the first time it sees a new number. The *Last detection type* sensor lists unmapped numbers too. Walk in front of the camera, note the number, and add it to `ALARM_TYPE_MAP` in `const.py`. Since 0.5.2 the integration also reads the finer `events_1` bitfield on each detection, where `2 = motion` and `32 = person` are confirmed (`34` = both). It uses those bits for the `labels` attribute, and falls back to `alarm_type` when `events_1` is missing. The vehicle and pet bits aren't known yet; an unrecognised bit is logged as `Unmapped events_1 bit(s) …` so it can be added to `EVENT_BIT_MAP` in `const.py`.
 - **Battery field names** differ between firmware versions. If the battery sensor stays *unknown*, open its attributes: `raw_status` shows what the camera sent, and the key names can be added in `coordinator.py`.
 - **Charging sensor.** On firmware 1.2.2 the C460 reports the charging state as `battery_charging` (for example `"NORMAL"`) and the power source as `power_mode` (`"SOLAR"`), inside the battery status reply. `battery_charging` is in `CHARGING_KEYS` in `coordinator.py`, and the *Charging* sensor shows the camera's value as-is. The meaning of `NORMAL` isn't documented, so it isn't translated into charging or not charging. The low-battery pause only treats values like `charging`, `on` or `true` as charging, so with `NORMAL` it relies on the battery percentage alone.
 - Too many wrong passwords and the camera locks logins for about 30 minutes.
 - **Alongside the core TP-Link integration.** The integration can run next to Home Assistant's built-in TP-Link Smart Home integration on the same camera. In one test no login or session conflicts appeared in the log. Both integrations contact the camera, though, so both can wake it and use battery.
 
-## Supported devices and firmware
+### Supported devices and firmware
 
 | Model | Hardware | Firmware | Tested by | Live view | Detections | Battery | Charging |
 |---|---|---|---|---|---|---|---|
@@ -278,11 +376,11 @@ Set `local_only: false` only if the phone has to reach Home Assistant from outsi
 
 Features added in 0.4.0 and 0.5.0 were tested against a simulated camera only; real-camera reports are welcome. Other firmware versions and similar battery cameras haven't been tested. Reports are welcome (see *Contributing*).
 
-## Battery impact
+### Battery impact
 
 The C460 sleeps to save power. It doesn't push detections to third parties, so this integration asks it on a schedule, and **every check, snapshot or live view wakes the camera**.
 
-- Longer **Detection check interval** = fewer wake-ups, but a longer worst-case alert delay. The default is 60 s (minimum 15 s).
+- Longer **Detection check interval** = fewer wake-ups, but a longer alert delay. The default is 60 s (minimum 15 s), or the active mode's interval if you use Modes.
 - The **Battery/status check interval** (default 15 min) is the only background check that reads the battery.
 - **Battery saver below** slows background detection checks at low battery (unless charging).
 - The **local feed** only opens the camera while something reads it. Don't turn on *Preload stream* for this camera.
@@ -292,7 +390,7 @@ The C460 sleeps to save power. It doesn't push detections to third parties, so t
 - **Saving detection clips** wakes the camera once per detection, for a few seconds. It's skipped while the battery saver is active.
 - Measured battery drain over time isn't published yet.
 
-## Troubleshooting
+### Troubleshooting
 
 | Problem | What to try |
 |---|---|
@@ -308,35 +406,39 @@ The C460 sleeps to save power. It doesn't push detections to third parties, so t
 
 For other problems, [open an issue](https://github.com/TeebooTed/ha-tapo-c460/issues). Please remove passwords, IP addresses, MAC addresses and webhook IDs from logs and screenshots first.
 
-## Contributing
+## Development
 
-- Run the tests: see *Tests* below.
-- Bug reports and firmware reports: [open an issue](https://github.com/TeebooTed/ha-tapo-c460/issues) with the camera model, hardware and firmware version, and Home Assistant version.
-- Unmapped detection numbers: if the log shows `Unmapped alarm_type N`, report the number, the firmware and what the Tapo app said about that event, so it can be added to `ALARM_TYPE_MAP`.
-- Pull requests are welcome. Please add or update tests for behaviour changes.
+Install the test dependencies and run the suite:
 
-## AI assistance
-
-Built with AI assistance and tested on real hardware by the maintainer.
-
-## How it works
-
-- Login and polling: [`pytapo`](https://github.com/JurajNyiri/pytapo) (`getBasicInfo`, `getBatteryStatus`, `getEvents`).
-- Live view (Direct): `pytapo`'s native WebRTC session reads the camera's proprietary stream on port 8800 and hands it to the browser through Home Assistant's camera WebRTC API.
-- Local feed: `pytapo`'s `Streamer` reads the same stream and ffmpeg turns it into MPEG-TS (video copied, audio converted to AAC). The integration serves it at an authenticated Home Assistant URL that is the camera entity's stream source.
-- Stills: `pytapo`'s snapshot request on the media port (a JPEG straight from the camera, no ffmpeg).
-- Camera controls: `pytapo`'s get/set commands (`getLensMaskConfig`, `startManualAlarm`, `getDetectionConfig`, `getPirSensitivity`, `getNightVisionModeConfig`, ...), probed once at start-up.
-- Saved clips: `pytapo`'s `getRecordings` finds the clip on the card and its `Downloader` fetches it with the same request the Tapo app uses.
-
-## Tests
-
-```
+```bash
 pip install pytest-homeassistant-custom-component "pytapo[webrtc]==3.4.43" PyTurboJPEG
 pytest
 ```
 
 The tests use a fake camera. They cover setup, the config, reconfigure and settings flows, settings applied without a reload, the dashboard controls, de-duplication, unknown detection types, notifications, still-image caching, low-battery behaviour, the WebRTC signalling, both live view modes, the local feed (login required, shared between readers, closed when idle), diagnostics, notification cooldown, buttons and pause, modes (by hand and following presence), the battery insight maths, the Wi-Fi sensor, discovery (new camera, other TP-Link devices ignored, IP change followed), the media browser, the blueprints and dashboard example, the camera controls (only supported ones created, changes sent to the camera), the microSD sensor, every Repairs entry, and saving detection clips (download, thumbnail, loop limit that leaves other files alone).
 
+Two GitHub Actions workflows run on the repository: **Tests** (the pytest suite) and **Validate** (integration validation). Their status badges are at the top of this page.
+
+## Roadmap
+
+These known gaps are documented in this README and are the natural next steps:
+
+- Interpret the charging value `NORMAL` that firmware 1.2.2 reports (it is currently shown as-is).
+- Map further detection type numbers in `ALARM_TYPE_MAP` as they are reported (only `2 = motion` and `6 = person` are mapped).
+- Test camera controls and clip saving against real hardware (they have only been tested against a simulated camera so far).
+- Publish measured battery drain figures.
+
+## Contributing
+
+- Run the tests: see *Development*.
+- Bug reports and firmware reports: [open an issue](https://github.com/TeebooTed/ha-tapo-c460/issues) with the camera model, hardware and firmware version, and Home Assistant version.
+- Unmapped detection numbers: if the log shows `Unmapped alarm_type N`, report the number, the firmware and what the Tapo app said about that event, so it can be added to `ALARM_TYPE_MAP`.
+- Pull requests are welcome. Please add or update tests for behaviour changes.
+
 ## License
 
-MIT. See [LICENSE](LICENSE). This integration uses [`pytapo`](https://github.com/JurajNyiri/pytapo) (MIT) by JurajNyiri.
+Released under the [MIT License](LICENSE).
+
+## Acknowledgements
+
+This integration is built on [`pytapo`](https://github.com/JurajNyiri/pytapo) (MIT) by JurajNyiri, which implements the Tapo local API. Thanks also to the [Home Assistant](https://www.home-assistant.io/) and [HACS](https://hacs.xyz/) projects.
