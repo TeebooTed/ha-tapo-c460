@@ -23,13 +23,18 @@ from . import controls as ctl
 from .issues import ISSUE_LOCKED, ISSUE_SD_CARD, ISSUE_UNREACHABLE, set_issue
 from .const import (
     ALARM_TYPE_MAP,
+    EVENT_BIT_MAP,
+    LABEL_PRIORITY,
     CONF_ARCHIVE_MAX_AGE_H,
     CONF_ARCHIVE_MAX_MIN,
     DEFAULTS,
     CONF_CLOUD_PASSWORD,
     CONF_EVENT_INTERVAL,
     CONF_MIN_BATTERY,
+    CONF_NOTIFY_ACTIONS,
+    CONF_NOTIFY_COOLDOWN,
     CONF_NOTIFY_ENABLED,
+    CONF_NOTIFY_PAUSED_UNTIL,
     CONF_NOTIFY_SERVICE,
     CONF_NOTIFY_TYPES,
     CONF_STREAM_QUALITY,
@@ -38,8 +43,6 @@ from .const import (
     CONF_STATUS_INTERVAL,
     DEFAULT_EVENT_INTERVAL,
     DEFAULT_MIN_BATTERY,
-    DEFAULT_NOTIFY_ENABLED,
-    DEFAULT_NOTIFY_SERVICE,
     DEFAULT_STREAM_QUALITY,
     DEFAULT_SNAPSHOT_MAX_AGE,
     DEFAULT_SNAPSHOT_ON_EVENT,
@@ -91,6 +94,22 @@ def find_value(data: Any, keys: tuple[str, ...]) -> Any:
     return None
 
 
+ACTION_PREFIX = "TAPO_C460"
+
+
+def notification_actions(entry_id: str, camera_entity_id: str | None,
+                         siren: bool) -> list[dict[str, str]]:
+    """Buttons for the companion app notification."""
+    actions = []
+    if camera_entity_id:
+        actions.append({"action": "URI", "title": "View live",
+                        "uri": f"entityId:{camera_entity_id}"})
+    if siren:
+        actions.append({"action": f"{ACTION_PREFIX}_SIREN_{entry_id}", "title": "Sound siren"})
+    actions.append({"action": f"{ACTION_PREFIX}_PAUSE_{entry_id}", "title": "Pause alerts 1 h"})
+    return actions
+
+
 def parse_sd_card(raw: Any) -> dict[str, Any]:
     """Flatten getSDCard's [{"hd_info_1": {...}}] reply into one dict."""
     items = raw if isinstance(raw, list) else [raw]
@@ -118,6 +137,36 @@ def detection_type(alarm_type: Any) -> str:
         return EVENT_DETECTION_GENERIC
 
 
+def parse_events_1(value: Any) -> int | None:
+    """events_1 as a non-negative int, or None when missing or not numeric."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def labels_from_events1(value: int) -> tuple[list[str], int]:
+    """Return (matched labels, leftover unknown bits) for an events_1 bitfield."""
+    labels: list[str] = []
+    known = 0
+    for bit, label in EVENT_BIT_MAP.items():
+        if value & bit:
+            labels.append(label)
+            known |= bit
+    return labels, value & ~known
+
+
+def primary_label(labels: list[str], alarm_type: Any) -> str:
+    """The single most specific label, falling back to the alarm_type map."""
+    for label in LABEL_PRIORITY:
+        if label in labels:
+            return label
+    return detection_type(alarm_type)
+
+
 @dataclass
 class Detection:
     """One detection read from the camera."""
@@ -129,6 +178,8 @@ class Detection:
     camera_start_time: int  # start time on the camera's own clock
     raw: dict = field(repr=False, default_factory=dict)
     image: bytes | None = field(repr=False, default=None)  # picture taken for it
+    events_1: int | None = None  # raw camera bitfield, finer than alarm_type
+    labels: list[str] = field(default_factory=list)  # all detection types in this event
 
     @property
     def key(self) -> tuple:
@@ -137,7 +188,9 @@ class Detection:
     def as_event_data(self, device_id: str | None, camera_entity: str | None) -> dict:
         return {
             "type": self.type,
+            "labels": self.labels,
             "alarm_type": self.alarm_type,
+            "events_1": self.events_1,
             "start": self.start.isoformat(),
             "end": self.end.isoformat() if self.end else None,
             "device_id": device_id,
@@ -178,6 +231,7 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._primed = False
         self.last_detection: Detection | None = None
         self.unknown_alarm_types: set[str] = set()
+        self.unknown_event_bits: set[int] = set()
 
         self.last_image: bytes | None = None
         self.last_image_time = 0.0
@@ -192,6 +246,11 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._controls_probed = False
 
         self.sd_card: dict[str, Any] | None = None  # None = not read / not supported
+        self.wifi_rssi: int | None = None
+        self._wifi_supported: bool | None = None
+        self._last_notified = 0.0
+        self.battery_history = None  # BatteryHistory, set by __init__
+        self.modes = None  # ModeManager, set by __init__
         self._failing_since: float | None = None
 
     # ---- settings ------------------------------------------------------
@@ -206,6 +265,8 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.update_interval = timedelta(
             seconds=self.options.get(CONF_EVENT_INTERVAL, DEFAULT_EVENT_INTERVAL)
         )
+        if self.modes is not None:
+            self.modes.start()  # presence entities or night times may have changed
         if self.archiver is not None:
             o = {**DEFAULTS, **self.options}
             self.archiver.settings.max_total = float(o[CONF_ARCHIVE_MAX_MIN]) * 60
@@ -317,6 +378,36 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.power_source = find_value(status.get("getPowerMode"), SOURCE_KEYS)
         await self._refresh_sd_card()
         await self._refresh_controls()
+        await self._refresh_wifi()
+        if self.battery_history is not None and self.battery_percent is not None:
+            self.battery_history.add(self.battery_percent, self.charging_active)
+
+    async def _refresh_wifi(self) -> None:
+        if self._wifi_supported is False:
+            return
+
+        def read():
+            return self.tapo.executeFunction(
+                "getConnectionType", {"network": {"get_connection_type": {}}})
+
+        try:
+            raw = await self.call(read)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Wi-Fi signal not available: %s", err)
+            if self._wifi_supported is None:
+                self._wifi_supported = False
+            return
+        value = find_value(raw, ("rssiValue", "rssi_value", "signal_level_dbm"))
+        if value is None:
+            value = find_value(raw, ("rssi",))
+        try:
+            rssi = int(value)
+        except (TypeError, ValueError):
+            rssi = None
+        if rssi is not None and rssi > 0:
+            rssi = None  # a 0-4 "bars" value, not dBm
+        self._wifi_supported = rssi is not None
+        self.wifi_rssi = rssi
 
     async def _refresh_sd_card(self) -> None:
         try:
@@ -370,19 +461,34 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             start = int(raw.get("start_time", 0))
             end = raw.get("end_time")
             alarm_type = raw.get("alarm_type", raw.get("event_type"))
+            events_1 = parse_events_1(raw.get("events_1"))
+            labels, unknown_bits = (
+                labels_from_events1(events_1) if events_1 is not None else ([], 0)
+            )
             det = Detection(
-                type=detection_type(alarm_type),
+                type=primary_label(labels, alarm_type),
                 alarm_type=alarm_type,
                 start=datetime.fromtimestamp(start, timezone.utc),
                 end=datetime.fromtimestamp(int(end), timezone.utc) if end else None,
                 camera_start_time=start - correction,
                 raw=raw,
+                events_1=events_1,
+                labels=labels,
             )
             if det.key in self._seen:
                 continue
             self._seen[det.key] = time.time()
             new.append(det)
-            if det.type == EVENT_DETECTION_GENERIC and str(alarm_type) not in self.unknown_alarm_types:
+            if unknown_bits and unknown_bits not in self.unknown_event_bits:
+                self.unknown_event_bits.add(unknown_bits)
+                _LOGGER.info(
+                    "Unmapped events_1 bit(s) %s (events_1=%s); primary label "
+                    "'%s'. Add the bit to EVENT_BIT_MAP in const.py once you know what "
+                    "it is - this is how vehicle/pet get labelled (raw event: %s)",
+                    unknown_bits, events_1, det.type, raw,
+                )
+            if det.type == EVENT_DETECTION_GENERIC \
+                    and str(alarm_type) not in self.unknown_alarm_types:
                 self.unknown_alarm_types.add(str(alarm_type))
                 _LOGGER.info(
                     "Unmapped alarm_type %s from %s (raw event: %s). Add it to "
@@ -423,15 +529,30 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         await self._notify(det)
 
+    @property
+    def notify_paused_until(self) -> float:
+        return float(self.options.get(CONF_NOTIFY_PAUSED_UNTIL) or 0)
+
     async def _notify(self, det: Detection) -> None:
-        if not self.options.get(CONF_NOTIFY_ENABLED, DEFAULT_NOTIFY_ENABLED):
+        o = {**DEFAULTS, **self.options}
+        if not o[CONF_NOTIFY_ENABLED]:
             return
-        service = (self.options.get(CONF_NOTIFY_SERVICE) or DEFAULT_NOTIFY_SERVICE).strip()
+        service = (o.get(CONF_NOTIFY_SERVICE) or "").strip()
         if not service:
             return
-        types = self.options.get(CONF_NOTIFY_TYPES) or EVENT_TYPES
+        types = o.get(CONF_NOTIFY_TYPES) or EVENT_TYPES
         if det.type not in types:
             return
+        now = time.time()
+        if now < self.notify_paused_until:
+            _LOGGER.debug("Alerts paused; not notifying about %s", det.type)
+            return
+        cooldown = float(o[CONF_NOTIFY_COOLDOWN] or 0)
+        if cooldown and now - self._last_notified < cooldown:
+            _LOGGER.debug("Within the %s s notification cooldown; skipping", cooldown)
+            return
+        self._last_notified = now
+
         domain, _, name = service.partition(".")
         if not name:
             domain, name = "notify", domain
@@ -441,13 +562,16 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             "title": f"{camera_name}: {det.type}",
             "message": f"{det.type.capitalize()} detected at {local:%H:%M:%S}",
         }
+        extra: dict[str, Any] = {"tag": f"{DOMAIN}_{self.config_entry.entry_id}"}
         if self.camera_entity_id:
-            image = f"/api/camera_proxy/{self.camera_entity_id}"
-            data["data"] = {
-                "image": image,  # Android / iOS companion app
-                "entity_id": self.camera_entity_id,
-                "tag": f"{DOMAIN}_{self.config_entry.entry_id}",
-            }
+            extra["image"] = f"/api/camera_proxy/{self.camera_entity_id}"
+            extra["entity_id"] = self.camera_entity_id
+        if o[CONF_NOTIFY_ACTIONS]:
+            extra["actions"] = notification_actions(
+                self.config_entry.entry_id, self.camera_entity_id,
+                siren="siren" in self.supported_controls,
+            )
+        data["data"] = extra
         try:
             await self.hass.services.async_call(domain, name, data, blocking=False)
         except Exception as err:  # noqa: BLE001

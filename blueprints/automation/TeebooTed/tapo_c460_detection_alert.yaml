@@ -1,0 +1,91 @@
+blueprint:
+  name: Tapo C460 - detection alert
+  description: >-
+    Sends a phone notification with the detection picture when the Tapo C460
+    detects the chosen types (for example only people), with buttons to view
+    live, sound the siren or pause alerts. Use this instead of the
+    integration's built-in notifications if you want your own wording or
+    conditions.
+  domain: automation
+  source_url: https://github.com/TeebooTed/ha-tapo-c460/blob/main/blueprints/automation/TeebooTed/tapo_c460_detection_alert.yaml
+  input:
+    detection_entity:
+      name: Detection entity
+      description: The camera's Detection event entity.
+      selector:
+        entity:
+          filter:
+            - integration: tapo_c460
+              domain: event
+    camera_entity:
+      name: Camera
+      selector:
+        entity:
+          filter:
+            - integration: tapo_c460
+              domain: camera
+    types:
+      name: Detection types
+      default: [person]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Person
+              value: person
+            - label: Vehicle
+              value: vehicle
+            - label: Pet
+              value: pet
+            - label: Motion
+              value: motion
+            - label: Other detections
+              value: detection
+    notify_device:
+      name: Phone
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    cooldown:
+      name: Wait between alerts
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 3600
+          unit_of_measurement: s
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input detection_entity
+    not_to: [unavailable, unknown]
+
+variables:
+  types: !input types
+  camera: !input camera_entity
+  cooldown: !input cooldown
+  event_type: "{{ trigger.to_state.attributes.event_type }}"
+
+conditions:
+  - condition: template
+    value_template: "{{ event_type in types }}"
+
+actions:
+  - domain: mobile_app
+    type: notify
+    device_id: !input notify_device
+    title: "{{ state_attr(camera, 'friendly_name') }}"
+    message: "{{ event_type | capitalize }} at {{ now().strftime('%H:%M') }}"
+    data:
+      image: "/api/camera_proxy/{{ camera }}"
+      tag: "{{ camera }}_detection"
+      actions:
+        - action: URI
+          title: View live
+          uri: "entityId:{{ camera }}"
+  - delay:
+      seconds: "{{ cooldown }}"

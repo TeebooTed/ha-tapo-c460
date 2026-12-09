@@ -43,9 +43,12 @@ class FakeTapo:
         for e in self.events:
             cam_start = e["start_time"]
             if startTime <= cam_start <= endTime:
-                out.append({"start_time": cam_start + self.timeCorrection,
-                            "end_time": cam_start + 10 + self.timeCorrection,
-                            "alarm_type": e["alarm_type"]})
+                ev = {"start_time": cam_start + self.timeCorrection,
+                      "end_time": cam_start + 10 + self.timeCorrection,
+                      "alarm_type": e["alarm_type"]}
+                if "events_1" in e:
+                    ev["events_1"] = e["events_1"]
+                out.append(ev)
         return out
 
 

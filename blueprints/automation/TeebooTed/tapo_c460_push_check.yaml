@@ -1,0 +1,53 @@
+blueprint:
+  name: Tapo C460 - check right after a Tapo app alert
+  description: >-
+    The camera doesn't push detections to Home Assistant, so the integration
+    checks on a schedule. If your phone forwards Tapo app notifications to a
+    webhook (for example with an iOS Shortcut), this checks the camera soon
+    after a real alert, so you can keep the scheduled interval long and save
+    battery. The wait gives the camera time to finish the clip.
+  domain: automation
+  source_url: https://github.com/TeebooTed/ha-tapo-c460/blob/main/blueprints/automation/TeebooTed/tapo_c460_push_check.yaml
+  input:
+    webhook_id:
+      name: Webhook ID
+      description: Any hard-to-guess text. The phone posts to /api/webhook/<this ID>.
+      selector:
+        text:
+    check_button:
+      name: Check for detections button
+      selector:
+        entity:
+          filter:
+            - integration: tapo_c460
+              domain: button
+    wait:
+      name: Wait before checking
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 600
+          unit_of_measurement: s
+    local_only:
+      name: Only accept the webhook from your home network
+      default: true
+      selector:
+        boolean:
+
+mode: queued
+max: 5
+
+triggers:
+  - trigger: webhook
+    webhook_id: !input webhook_id
+    allowed_methods: [POST]
+    local_only: !input local_only
+
+actions:
+  - delay:
+      seconds: !input wait
+  - action: button.press
+    target:
+      entity_id: !input check_button
+    continue_on_error: true

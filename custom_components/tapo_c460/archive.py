@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
+import json
 import logging
 import os
 from pathlib import Path
@@ -196,6 +197,10 @@ class ClipArchiver:
             thumb = final.with_suffix(".jpg")
             await self.hass.async_add_executor_job(thumb.write_bytes, det.image)
         duration = float(recording[1] - recording[0])
+        meta = {"type": det.type, "alarm_type": det.alarm_type, "duration": duration,
+                "start": det.start.isoformat()}
+        await self.hass.async_add_executor_job(
+            final.with_suffix(".json").write_text, json.dumps(meta))
         self.last_clip = SavedClip(final, thumb, det.start, duration, det.type)
         self.last_error = None
         set_issue(self.hass, self.coordinator.config_entry, ISSUE_ARCHIVE, False)
@@ -282,6 +287,32 @@ def clip_duration(path: Path) -> float:
     return duration
 
 
+def list_clips(folder: Path) -> list[dict[str, Any]]:
+    """Saved clips, newest first, with their metadata. Blocking."""
+    if not folder.exists():
+        return []
+    clips = []
+    for path in _own_files(folder, _CLIP_RE):
+        meta: dict[str, Any] = {}
+        sidecar = path.with_suffix(".json")
+        if sidecar.exists():
+            try:
+                meta = json.loads(sidecar.read_text())
+            except (OSError, ValueError):
+                meta = {}
+        thumb = path.with_suffix(".jpg")
+        clips.append({
+            "path": path,
+            "day": path.parent.name,
+            "time": path.stem[:8].replace("-", ":"),
+            "type": meta.get("type") or "detection",
+            "duration": meta.get("duration"),
+            "thumbnail": thumb if thumb.exists() else None,
+        })
+    clips.sort(key=lambda c: (c["day"], c["path"].name), reverse=True)
+    return clips
+
+
 def _own_files(folder: Path, pattern: re.Pattern[str]) -> list[Path]:
     found: list[Path] = []
     for day in folder.iterdir():
@@ -331,5 +362,6 @@ def enforce_limits(folder: Path, max_total: float, max_age: float) -> tuple[floa
 def _delete_clip(path: Path) -> None:
     path.unlink(missing_ok=True)
     path.with_suffix(".jpg").unlink(missing_ok=True)
+    path.with_suffix(".json").unlink(missing_ok=True)
     _duration_cache.pop(str(path), None)
     _LOGGER.debug("Deleted %s", path)

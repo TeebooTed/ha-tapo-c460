@@ -49,7 +49,9 @@ class TapoC460DetectionEvent(TapoC460Entity, EventEntity):
         self._trigger_event(
             det.type,
             {
+                "labels": det.labels,
                 "alarm_type": det.alarm_type,
+                "events_1": det.events_1,
                 "start": det.start.isoformat(),
                 "end": det.end.isoformat() if det.end else None,
             },

@@ -9,7 +9,12 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
+from homeassistant.const import (
+    PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -34,6 +39,10 @@ async def async_setup_entry(
             SdCardSensor(c),
         ]
     )
+    insight = [BatteryUseSensor(c), SolarChargeSensor(c), DaysLeftSensor(c)]
+    async_add_entities(insight)
+    if c.wifi_rssi is not None:
+        async_add_entities([WifiSignalSensor(c)])
     if c.archiver is not None:
         async_add_entities([LastSavedClipSensor(c), SavedFootageSensor(c)])
 
@@ -107,8 +116,11 @@ class LastDetectionTypeSensor(TapoC460Entity, SensorEntity):
     def extra_state_attributes(self) -> dict:
         det = self.coordinator.last_detection
         return {
+            "labels": det.labels if det else None,
             "alarm_type": det.alarm_type if det else None,
+            "events_1": det.events_1 if det else None,
             "unmapped_alarm_types": sorted(self.coordinator.unknown_alarm_types),
+            "unmapped_event_bits": sorted(self.coordinator.unknown_event_bits),
         }
 
 
@@ -210,3 +222,85 @@ def media_content_id(hass, path) -> str | None:
             continue
         return f"media-source://media_source/{key}/{rel.as_posix()}"
     return None
+
+
+class _InsightSensor(TapoC460Entity, SensorEntity):
+    """Battery/solar rates from the stored battery history."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    field = ""
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.battery_history is not None
+
+    def _stats(self):
+        return self.coordinator.battery_history.stats(self.coordinator.battery_percent)
+
+    @property
+    def native_value(self) -> float | None:
+        return getattr(self._stats(), self.field)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        stats = self._stats()
+        return {"based_on_days": stats.span_days,
+                "note": None if stats.use_per_day is not None
+                else "Needs about 12 hours of battery readings"}
+
+
+class BatteryUseSensor(_InsightSensor):
+    _attr_name = "Battery use per day"
+    _attr_icon = "mdi:battery-arrow-down"
+    _attr_native_unit_of_measurement = "%/d"
+    field = "use_per_day"
+
+    def __init__(self, coordinator: TapoC460Coordinator) -> None:
+        super().__init__(coordinator, "battery_use_per_day")
+
+
+class SolarChargeSensor(_InsightSensor):
+    _attr_name = "Solar charge per day"
+    _attr_icon = "mdi:solar-power-variant"
+    _attr_native_unit_of_measurement = "%/d"
+    field = "charge_per_day"
+
+    def __init__(self, coordinator: TapoC460Coordinator) -> None:
+        super().__init__(coordinator, "solar_charge_per_day")
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        data = super().extra_state_attributes
+        data["net_per_day"] = self._stats().net_per_day
+        return data
+
+
+class DaysLeftSensor(_InsightSensor):
+    _attr_name = "Battery days left without sun"
+    _attr_icon = "mdi:battery-clock"
+    _attr_native_unit_of_measurement = UnitOfTime.DAYS
+    _attr_device_class = SensorDeviceClass.DURATION
+    field = "days_left"
+
+    def __init__(self, coordinator: TapoC460Coordinator) -> None:
+        super().__init__(coordinator, "battery_days_left")
+
+
+class WifiSignalSensor(TapoC460Entity, SensorEntity):
+    _attr_name = "Wi-Fi signal"
+    _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
+    _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: TapoC460Coordinator) -> None:
+        super().__init__(coordinator, "wifi_signal")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self) -> int | None:
+        return self.coordinator.wifi_rssi

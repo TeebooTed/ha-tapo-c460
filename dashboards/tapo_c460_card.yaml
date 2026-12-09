@@ -1,0 +1,51 @@
+# Tapo C460 dashboard card.
+# Edit a dashboard > Add card > Manual, paste this, then replace "backyard"
+# with your camera's name as it appears in its entity IDs.
+# Rows for controls your camera doesn't support (e.g. spotlight) can be removed.
+type: vertical-stack
+cards:
+  - type: picture-entity
+    entity: camera.backyard
+    camera_view: auto
+    show_state: false
+    tap_action:
+      action: more-info
+  - type: tile
+    entity: select.backyard_mode
+    features:
+      - type: select-options
+  - type: glance
+    show_name: true
+    entities:
+      - entity: switch.backyard_notifications
+        name: Alerts
+      - entity: switch.backyard_privacy_mode
+        name: Privacy
+      - entity: siren.backyard_siren
+        name: Siren
+        tap_action:
+          action: toggle
+      - entity: switch.backyard_spotlight
+        name: Light
+        tap_action:
+          action: toggle
+  - type: entities
+    title: Battery and solar
+    entities:
+      - sensor.backyard_battery
+      - sensor.backyard_charging
+      - sensor.backyard_battery_use_per_day
+      - sensor.backyard_solar_charge_per_day
+      - sensor.backyard_battery_days_left_without_sun
+  - type: entities
+    title: Detections
+    entities:
+      - sensor.backyard_last_detection
+      - sensor.backyard_last_detection_type
+      - sensor.backyard_last_saved_clip
+      - sensor.backyard_microsd_card
+      - button.backyard_check_for_detections
+  - type: logbook
+    target:
+      entity_id: event.backyard_detection
+    hours_to_show: 24
