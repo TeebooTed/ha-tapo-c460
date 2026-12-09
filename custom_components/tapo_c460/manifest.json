@@ -11,17 +11,6 @@
     "media_source",
     "web_rtc"
   ],
-  "documentation": "https://github.com/TeebooTed/ha-tapo-c460",
-  "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/TeebooTed/ha-tapo-c460/issues",
-  "loggers": [
-    "pytapo",
-    "custom_components.tapo_c460"
-  ],
-  "requirements": [
-    "pytapo[webrtc]==3.4.43"
-  ],
-  "version": "0.5.0",
   "dhcp": [
     {
       "registered_devices": true
@@ -137,5 +126,16 @@
     {
       "macaddress": "F0A731*"
     }
-  ]
+  ],
+  "documentation": "https://github.com/TeebooTed/ha-tapo-c460",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/TeebooTed/ha-tapo-c460/issues",
+  "loggers": [
+    "pytapo",
+    "custom_components.tapo_c460"
+  ],
+  "requirements": [
+    "pytapo[webrtc]==3.4.43"
+  ],
+  "version": "0.5.0"
 }
