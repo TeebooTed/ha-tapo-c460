@@ -137,5 +137,5 @@
   "requirements": [
     "pytapo[webrtc]==3.4.43"
   ],
-  "version": "0.5.0"
+  "version": "0.5.1"
 }

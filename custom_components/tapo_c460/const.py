@@ -94,7 +94,7 @@ DEFAULTS = {
     CONF_NIGHT_START: "22:00:00",
     CONF_NIGHT_END: "06:00:00",
     "home_notify": False, "home_privacy": False, "home_interval": 300,
-    "away_notify": True, "away_privacy": False, "away_interval": 30,
+    "away_notify": True, "away_privacy": False, "away_interval": 120,
     "night_notify": True, "night_privacy": False, "night_interval": 60,
 }
 

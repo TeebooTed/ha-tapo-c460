@@ -117,10 +117,10 @@ The **Mode** control on the device page switches the camera between **Home**, **
 | | Notifications | Privacy mode | Check every |
 |---|---|---|---|
 | Home (default) | off | off | 5 min |
-| Away (default) | on | off | 30 s |
+| Away (default) | on | off | 2 min |
 | Night (default) | on | off | 60 s |
 
-Change these under *Settings > Modes*. Checking every 30 s only while you're away gives fast alerts when it matters and saves battery the rest of the time.
+Change these under *Settings > Modes*. Checking every 2 min only while you're away gives fast alerts when it matters and saves battery the rest of the time.
 
 **Switch automatically:** choose people (or device trackers, zones, occupancy sensors) under *Follow these people*. The camera goes to Away when none of them is home, otherwise Home, or Night between the night times. To keep several cameras in the same mode, including a Kasa EC70, use the *keep modes in sync* blueprint below.
 

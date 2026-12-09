@@ -123,7 +123,7 @@ async def test_modes_manual(hass: HomeAssistant, fake, patched):
     await hass.async_block_till_done()
     assert entry.options["mode"] == "away"
     assert entry.options["notify_enabled"] is True
-    assert coordinator.update_interval.total_seconds() == 30
+    assert coordinator.update_interval.total_seconds() == 120
     assert entry.runtime_data is coordinator  # no reload
 
     await hass.services.async_call("select", "select_option",
@@ -146,7 +146,7 @@ async def test_modes_follow_presence(hass: HomeAssistant, fake, patched):
     hass.states.async_set("person.matt", "not_home")
     await hass.async_block_till_done()
     assert entry.options["mode"] == "away"
-    assert coordinator.update_interval.total_seconds() == 30
+    assert coordinator.update_interval.total_seconds() == 120
     hass.states.async_set("person.matt", "home")
     await hass.async_block_till_done()
     assert entry.options["mode"] == "home"
