@@ -164,13 +164,13 @@ ALARM_TYPE_MAP: dict[int, str] = {
 # can be set at once (e.g. 34 = motion + person). Confirmed on the C460:
 #   2  = motion
 #   32 = person   (so 34 = 32 + 2 = person while moving)
-# Vehicle and pet live on other bits whose values aren't known yet; any
-# unrecognised bit is logged (see the coordinator) so it can be added here.
+#   128 = vehicle (so 130 = 128 + 2 = vehicle while moving; seen with alarm_type 8)
+# The pet bit isn't known yet; any unrecognised bit is logged (see the
+# coordinator) so it can be added here.
 EVENT_BIT_MAP: dict[int, str] = {
     2: EVENT_MOTION,
     32: EVENT_PERSON,
-    # 4: EVENT_VEHICLE,   # TODO: confirm from the log once vehicle fires
-    # 8: EVENT_PET,       # TODO: confirm from the log once pet fires
+    128: EVENT_VEHICLE,
 }
 
 # When several bits are set, the primary label is the most specific one.

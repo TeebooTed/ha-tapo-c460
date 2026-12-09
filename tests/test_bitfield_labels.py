@@ -68,6 +68,20 @@ async def test_bitfield_motion_person_both(hass: HomeAssistant, fake, patched):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_bitfield_motion_vehicle_130(hass: HomeAssistant, fake, patched):
+    entry = await setup(hass)
+
+    # 130 = 128 + 2 = vehicle + motion (Frontyard_East vehicle event, Dec 9 2026)
+    await detect(hass, fake, entry, alarm_type=8, events_1=130)
+    a = ev_attrs(hass)
+    assert a["event_type"] == "vehicle" and a["labels"] == ["motion", "vehicle"]
+    assert a["events_1"] == 130
+    assert hass.states.get("binary_sensor.backyard_motion").state == "on"
+    s = hass.states.get("sensor.backyard_last_detection_type")
+    assert s.state == "vehicle" and s.attributes["unmapped_event_bits"] == []
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_unknown_bit_is_logged_for_discovery(hass: HomeAssistant, fake, patched):
     # 36 = person (32) + an unknown bit (4), e.g. a future vehicle/pet bit.
     entry = await setup(hass)
