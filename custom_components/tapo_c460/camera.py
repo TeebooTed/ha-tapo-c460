@@ -1,4 +1,15 @@
-"""Live view (native WebRTC over Tapo's own protocol) and still images."""
+"""Camera entity: live view, still images, and a local feed for HA streaming.
+
+Two live-view modes (Settings > Live view):
+
+* Direct (default): pytapo answers the browser's WebRTC offer itself.
+* Home Assistant streaming: the camera has no WebRTC code of its own, so
+  Home Assistant's go2rtc (or HLS) plays the local feed instead. This tends
+  to cope better with remote access and works in every HA frontend.
+
+In both modes the local feed is also the entity's stream source (unless
+turned off), so ``camera.record``, HLS and other stream users work.
+"""
 
 from __future__ import annotations
 
@@ -14,16 +25,23 @@ from homeassistant.components.camera import (
     WebRTCError,
     WebRTCSendMessage,
 )
-try:  # Home Assistant 2025.x moved this helper
-    from homeassistant.components.web_rtc import async_get_ice_servers
-except ImportError:  # pragma: no cover
-    from homeassistant.components.camera.webrtc import async_get_ice_servers
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+try:  # Home Assistant 2025.x moved this helper
+    from homeassistant.components.web_rtc import async_get_ice_servers
+except ImportError:  # pragma: no cover
+    from homeassistant.components.camera.webrtc import async_get_ice_servers
+
 from . import TapoC460ConfigEntry
-from .const import CONF_STREAM_QUALITY, DEFAULT_STREAM_QUALITY
+from .const import (
+    CONF_LIVE_VIEW,
+    CONF_LOCAL_FEED,
+    DEFAULT_LIVE_VIEW,
+    DEFAULT_LOCAL_FEED,
+    LIVE_VIEW_HA,
+)
 from .coordinator import TapoC460Coordinator
 from .entity import TapoC460Entity
 
@@ -35,7 +53,10 @@ async def async_setup_entry(
     entry: TapoC460ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([TapoC460Camera(entry.runtime_data)])
+    coordinator = entry.runtime_data
+    mode = coordinator.options.get(CONF_LIVE_VIEW, DEFAULT_LIVE_VIEW)
+    cls = TapoC460StreamCamera if mode == LIVE_VIEW_HA else TapoC460Camera
+    async_add_entities([cls(coordinator)])
 
 
 def _ice_servers(hass: HomeAssistant) -> list[dict]:
@@ -51,16 +72,18 @@ def _ice_servers(hass: HomeAssistant) -> list[dict]:
     return servers
 
 
-class TapoC460Camera(TapoC460Entity, Camera):
-    """The camera. Live view wakes the camera; stills are cached."""
+class TapoC460StreamCamera(TapoC460Entity, Camera):
+    """Live view through Home Assistant's own streaming (go2rtc/HLS)."""
 
     _attr_name = None  # use the device name
     _attr_supported_features = CameraEntityFeature.STREAM
+    _attr_brand = "TP-Link Tapo"
+    _attr_model = "C460"
+    live_view_mode = LIVE_VIEW_HA
 
     def __init__(self, coordinator: TapoC460Coordinator) -> None:
         TapoC460Entity.__init__(self, coordinator, "camera")
         Camera.__init__(self)
-        self._sessions: dict[str, WebRTCSession] = {}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -70,12 +93,6 @@ class TapoC460Camera(TapoC460Entity, Camera):
                 self.hass, self.coordinator.signal("image"), self._image_updated
             )
         )
-
-    async def async_will_remove_from_hass(self) -> None:
-        sessions, self._sessions = self._sessions, {}
-        for session in sessions.values():
-            await session.close()
-        await super().async_will_remove_from_hass()
 
     @callback
     def _image_updated(self) -> None:
@@ -90,23 +107,60 @@ class TapoC460Camera(TapoC460Entity, Camera):
         return True
 
     @property
-    def extra_state_attributes(self) -> dict:
-        return {"live_view": "native WebRTC (Tapo port 8800)"}
+    def is_streaming(self) -> bool:
+        feed = self.coordinator.live_feed
+        return bool(feed and feed.active)
 
-    # ---- still images --------------------------------------------------
+    @property
+    def extra_state_attributes(self) -> dict:
+        feed = self.coordinator.live_feed
+        return {
+            "live_view": self.live_view_mode,
+            "local_feed": self._local_feed_enabled,
+            "live_feed_readers": feed.readers if feed else 0,
+            "stream_quality": self.coordinator.stream_quality,
+        }
+
+    @property
+    def _local_feed_enabled(self) -> bool:
+        if self.live_view_mode == LIVE_VIEW_HA:
+            return True  # this mode plays the local feed
+        return bool(self.coordinator.options.get(CONF_LOCAL_FEED, DEFAULT_LOCAL_FEED))
+
+    async def stream_source(self) -> str | None:
+        feed = self.coordinator.live_feed
+        if feed is None or not self._local_feed_enabled:
+            return None
+        return feed.signed_url()
 
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         return await self.coordinator.async_snapshot()
 
-    # ---- live view -----------------------------------------------------
+
+class TapoC460Camera(TapoC460StreamCamera):
+    """Direct live view: native WebRTC over Tapo's own protocol."""
+
+    live_view_mode = "direct"
+
+    def __init__(self, coordinator: TapoC460Coordinator) -> None:
+        super().__init__(coordinator)
+        self._sessions: dict[str, WebRTCSession] = {}
+
+    async def async_will_remove_from_hass(self) -> None:
+        sessions, self._sessions = self._sessions, {}
+        for session in sessions.values():
+            await session.close()
+        await super().async_will_remove_from_hass()
+
+    @property
+    def is_streaming(self) -> bool:
+        return bool(self._sessions) or super().is_streaming
 
     async def async_handle_async_webrtc_offer(
         self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
     ) -> None:
-        quality = self.coordinator.options.get(CONF_STREAM_QUALITY, DEFAULT_STREAM_QUALITY)
-
         def on_error(err: Exception) -> None:
             _LOGGER.warning("Live view of %s failed: %s", self.coordinator.host, err)
 
@@ -115,7 +169,7 @@ class TapoC460Camera(TapoC460Entity, Camera):
 
         session = WebRTCSession(
             self.coordinator.tapo,
-            quality=quality,
+            quality=self.coordinator.stream_quality,
             ice_servers=_ice_servers(self.hass),
             on_error=on_error,
             on_close=on_close,
