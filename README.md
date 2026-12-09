@@ -27,8 +27,11 @@ What you get:
 | `select.<name>_live_view_quality` | HD or VGA |
 | `number.<name>_detection_check_interval` | How often to check for detections |
 | `number.<name>_battery_saver_below` | Battery level at which background checks slow down |
+| `sensor.<name>_microsd_card` | Card status (`normal`, `offline`, ...) with total and free space |
+| Camera controls | Privacy mode, siren, spotlight, detection types, motion sensor sensitivity, night vision. See *Camera controls* |
+| `sensor.<name>_last_saved_clip` / `_saved_footage` | Only when *Save detection clips* is on. See *Saving detection clips* |
 
-The last four are settings you can also change from a dashboard. They appear under *Configuration* on the device page and take effect immediately.
+The notification, quality, interval and battery saver controls are integration settings you can also change from a dashboard. They appear under *Configuration* on the device page and take effect immediately.
 
 It also fires a `tapo_c460_event` on the event bus for each detection, and can send a phone notification with the picture by itself (see *Settings*).
 
@@ -73,6 +76,12 @@ Requires Home Assistant 2025.4 or newer. Live view needs `ffmpeg`, which Home As
 - **Quality**: HD or VGA.
 - **Share the video with other Home Assistant features** (on).
 
+**Save detection clips** (collapsed until turned on; see *Saving detection clips*)
+
+- **Save a copy of each detection clip** (off).
+- **Clip folder**: for example `/media/nas/tapo_c460`.
+- **Keep at most** (default 60 min) and **Also delete clips older than** (off).
+
 **Battery saving** (collapsed by default)
 
 - **Read battery and charging every** (default 15 min).
@@ -107,6 +116,42 @@ data:
 ```
 
 Don't turn on **Preload stream** in the camera entity's settings. It keeps the stream open all the time, which keeps the camera awake and drains the battery. For the same reason, don't add the C460 to 24/7 video software such as Frigate.
+
+## Camera controls
+
+The camera's own settings appear as entities, so you can change them from a dashboard or an automation instead of the Tapo app:
+
+| Entity | What it does |
+|---|---|
+| `switch.<name>_privacy_mode` | Covers the lens: no video, no detections. Handy when you're home |
+| `siren.<name>_siren` | Sounds the camera's siren. The camera stops it after its own alarm duration; Home Assistant shows it as off after 60 s |
+| `switch.<name>_spotlight` | Turns the spotlight on and off |
+| `switch.<name>_motion_detection`, `_person_detection`, `_vehicle_detection`, `_pet_detection` | Which detections the camera records and reports |
+| `number.<name>_motion_sensor_sensitivity` | The motion (PIR) sensor's sensitivity, 10–100 |
+| `select.<name>_night_vision` | Infrared (black and white), full color (spotlight), or smart (color when motion is detected) |
+
+Battery firmware doesn't support every command, so the integration tries each one at start-up and **only creates the controls your camera answers**. Their states are re-read with the battery reading (every 15 minutes by default), so they don't wake the camera more often. Changing one wakes the camera once.
+
+## Saving detection clips
+
+The camera records a clip to its microSD card for every detection. Turn on *Save detection clips* and the integration copies each one to a folder, such as your NAS. You keep the footage even if the camera or its card is stolen, and the clips show up under **Media > My media** next to your other cameras.
+
+- **When:** a minute or two after the detection, once the camera has finished the clip. If it isn't ready yet, the integration tries again (after about 4, 10 and 30 minutes).
+- **Where:** `<folder>/YYYY-MM-DD/HH-MM-SS.mp4`, with the detection's picture beside it as `.jpg`.
+- **How much:** the folder works as a loop. Once it holds more than *Keep at most* (default 60 minutes), the oldest clips are deleted. Only files the integration saved are ever deleted.
+- **Battery:** each copy wakes the camera for a few seconds (the camera sends the clip at about 10× real time). Copies are skipped while the battery saver is active.
+- **Automations:** a `tapo_c460_clip_saved` event fires for each copy, with `path`, `thumbnail`, `detection_type`, `start` and `duration`.
+
+For a NAS, add it first under *Settings > System > Storage > Add network storage* (usage: Media).
+
+## Repairs
+
+Problems that need your attention appear under *Settings > System > Repairs*, with what to check. Each clears by itself once the problem is gone:
+
+- **microSD card problem**: the card is missing, unformatted or failing. Detections come from the card, so none arrive until it's fixed.
+- **Logins temporarily blocked**: too many wrong passwords. The camera unblocks itself after about 30 minutes.
+- **Camera not answering**: no answer for 2 hours (flat battery, out of Wi-Fi range, or a new IP address).
+- **Can't save detection clips**: the clip folder isn't writable, for example the NAS is offline.
 
 ## Automation example
 
@@ -175,7 +220,7 @@ Set `local_only: false` only if the phone has to reach Home Assistant from outsi
 |---|---|---|---|---|---|---|---|
 | Tapo C460 (battery/solar) | 1.0 | 1.2.2 Build 260416 | Maintainer, Home Assistant 2026.11.3 | Yes | Yes (from the microSD recording index) | Yes | Yes (`battery_charging`; value `NORMAL` not yet interpreted) |
 
-Other firmware versions and similar battery cameras haven't been tested. Reports are welcome (see *Contributing*).
+Version 0.4.0 features (camera controls, saving detection clips, Repairs) were tested against a simulated camera only; real-camera reports are welcome. Other firmware versions and similar battery cameras haven't been tested. Reports are welcome (see *Contributing*).
 
 ## Battery impact
 
@@ -187,6 +232,8 @@ The C460 sleeps to save power. It doesn't push detections to third parties, so t
 - The **local feed** only opens the camera while something reads it. Don't turn on *Preload stream* for this camera.
 - **Push-triggered checks** (above) let you keep the scheduled interval long and still check soon after a real Tapo alert reaches Home Assistant.
 - Running the core TP-Link integration on the same camera adds its own traffic to the camera.
+- **Camera controls** are read together with the battery reading, so they add no extra wake-ups. Changing one wakes the camera once.
+- **Saving detection clips** wakes the camera once per detection, for a few seconds. It's skipped while the battery saver is active.
 - Measured battery drain over time isn't published yet.
 
 ## Troubleshooting
@@ -200,6 +247,8 @@ The C460 sleeps to save power. It doesn't push detections to third parties, so t
 | Battery sensor is *unknown* | Open its attributes and look at `raw_status`; see *Battery field names* under *Things to know*. |
 | Live view doesn't load from outside your network | Switch *Live view method* to *Home Assistant streaming*, or see *Remote live view*. |
 | Camera IP or password changed | *⋮ > Reconfigure* on the integration entry. |
+| A camera control is missing (e.g. no spotlight switch) | Your firmware didn't answer that command at start-up. Reload the integration while the camera is awake; *Download diagnostics* lists the supported controls. |
+| Detection clips aren't being saved | Check *Settings > System > Repairs*, the `last_error` attribute of *Last saved clip*, and that the battery saver isn't active. |
 
 For other problems, [open an issue](https://github.com/TeebooTed/ha-tapo-c460/issues). Please remove passwords, IP addresses, MAC addresses and webhook IDs from logs and screenshots first.
 
@@ -220,6 +269,8 @@ Built with AI assistance and tested on real hardware by the maintainer.
 - Live view (Direct): `pytapo`'s native WebRTC session reads the camera's proprietary stream on port 8800 and hands it to the browser through Home Assistant's camera WebRTC API.
 - Local feed: `pytapo`'s `Streamer` reads the same stream and ffmpeg turns it into MPEG-TS (video copied, audio converted to AAC). The integration serves it at an authenticated Home Assistant URL that is the camera entity's stream source.
 - Stills: `pytapo`'s snapshot request on the media port (a JPEG straight from the camera, no ffmpeg).
+- Camera controls: `pytapo`'s get/set commands (`getLensMaskConfig`, `startManualAlarm`, `getDetectionConfig`, `getPirSensitivity`, `getNightVisionModeConfig`, ...), probed once at start-up.
+- Saved clips: `pytapo`'s `getRecordings` finds the clip on the card and its `Downloader` fetches it with the same request the Tapo app uses.
 
 ## Tests
 
@@ -228,7 +279,7 @@ pip install pytest-homeassistant-custom-component "pytapo[webrtc]==3.4.43" PyTur
 pytest
 ```
 
-The tests use a fake camera. They cover setup, the config, reconfigure and settings flows, settings applied without a reload, the dashboard controls, de-duplication, unknown detection types, notifications, still-image caching, low-battery behaviour, the WebRTC signalling, both live view modes, the local feed (login required, shared between readers, closed when idle) and diagnostics.
+The tests use a fake camera. They cover setup, the config, reconfigure and settings flows, settings applied without a reload, the dashboard controls, de-duplication, unknown detection types, notifications, still-image caching, low-battery behaviour, the WebRTC signalling, both live view modes, the local feed (login required, shared between readers, closed when idle), diagnostics, the camera controls (only supported ones created, changes sent to the camera), the microSD sensor, every Repairs entry, and saving detection clips (download, thumbnail, loop limit that leaves other files alone).
 
 ## License
 

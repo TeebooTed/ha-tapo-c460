@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TapoC460ConfigEntry
+from .controls import BY_KEY, NUMBER
 from .const import (
     CONF_EVENT_INTERVAL,
     CONF_MIN_BATTERY,
@@ -18,7 +19,7 @@ from .const import (
     MIN_EVENT_INTERVAL,
 )
 from .coordinator import TapoC460Coordinator
-from .entity import TapoC460Entity
+from .entity import TapoC460Entity, TapoControlEntity
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,11 @@ async def async_setup_entry(
     entry: TapoC460ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities(OptionNumber(entry.runtime_data, spec) for spec in SPECS)
+    c = entry.runtime_data
+    entities: list[NumberEntity] = [OptionNumber(c, spec) for spec in SPECS]
+    entities += [ControlNumber(c, BY_KEY[key]) for key in c.supported_controls
+                 if BY_KEY[key].platform == NUMBER]
+    async_add_entities(entities)
 
 
 class OptionNumber(TapoC460Entity, NumberEntity):
@@ -77,3 +82,22 @@ class OptionNumber(TapoC460Entity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         self.set_option(self._spec.option, int(value))
+
+
+class ControlNumber(TapoControlEntity, NumberEntity):
+    """A numeric camera setting (motion sensor sensitivity)."""
+
+    _attr_mode = NumberMode.SLIDER
+
+    def __init__(self, coordinator: TapoC460Coordinator, control) -> None:
+        super().__init__(coordinator, control)
+        self._attr_native_min_value = control.minimum
+        self._attr_native_max_value = control.maximum
+        self._attr_native_step = control.step
+
+    @property
+    def native_value(self) -> float | None:
+        return self.control_value
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.coordinator.async_set_control(self.control.key, int(value))

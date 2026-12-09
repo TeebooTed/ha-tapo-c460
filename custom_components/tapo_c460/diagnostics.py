@@ -35,4 +35,13 @@ async def async_get_config_entry_diagnostics(
         "unmapped_alarm_types": sorted(c.unknown_alarm_types),
         "live_feed": None if feed is None else {"active": feed.active, "readers": feed.readers},
         "camera_entity_id": c.camera_entity_id,
+        "controls": {"supported": c.supported_controls, "states": c.control_states},
+        "sd_card": c.sd_card,
+        "clip_copies": None if c.archiver is None else {
+            "folder": str(c.archiver.settings.folder),
+            "stored_seconds": c.archiver.stored_seconds,
+            "stored_clips": c.archiver.stored_clips,
+            "waiting": c.archiver.pending,
+            "last_error": c.archiver.last_error,
+        },
     }

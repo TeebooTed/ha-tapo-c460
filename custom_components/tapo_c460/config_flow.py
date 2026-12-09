@@ -18,7 +18,12 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
+from .archive import check_folder
 from .const import (
+    CONF_ARCHIVE_ENABLED,
+    CONF_ARCHIVE_FOLDER,
+    CONF_ARCHIVE_MAX_AGE_H,
+    CONF_ARCHIVE_MAX_MIN,
     CONF_CLOUD_PASSWORD,
     CONF_EVENT_INTERVAL,
     CONF_LIVE_VIEW,
@@ -196,17 +201,28 @@ def _field_selectors(notify_services: list[str]) -> dict[str, Any]:
             )
         ),
         CONF_SNAPSHOT_MAX_AGE: _seconds(10, 86400),
+        CONF_ARCHIVE_ENABLED: selector.BooleanSelector(),
+        CONF_ARCHIVE_FOLDER: selector.TextSelector(),
+        CONF_ARCHIVE_MAX_MIN: selector.NumberSelector(selector.NumberSelectorConfig(
+            min=1, max=10080, step=1, unit_of_measurement="min",
+            mode=selector.NumberSelectorMode.BOX)),
+        CONF_ARCHIVE_MAX_AGE_H: selector.NumberSelector(selector.NumberSelectorConfig(
+            min=0, max=8760, step=1, unit_of_measurement="h",
+            mode=selector.NumberSelectorMode.BOX)),
     }
 
 
 INT_OPTIONS = (CONF_EVENT_INTERVAL, CONF_MOTION_RESET, CONF_STATUS_INTERVAL,
-               CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE)
+               CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE, CONF_ARCHIVE_MAX_MIN,
+               CONF_ARCHIVE_MAX_AGE_H)
 
 
 class TapoC460OptionsFlow(OptionsFlow):
     """All settings, grouped into sections."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        current = {**DEFAULTS, CONF_NOTIFY_TYPES: EVENT_TYPES, **self.config_entry.options}
         if user_input is not None:
             flat: dict[str, Any] = {}
             for values in user_input.values():
@@ -217,9 +233,18 @@ class TapoC460OptionsFlow(OptionsFlow):
                     flat[key] = int(flat[key])
             flat[CONF_NOTIFY_SERVICE] = (flat.get(CONF_NOTIFY_SERVICE) or "").strip()
             flat.setdefault(CONF_NOTIFY_TYPES, EVENT_TYPES)
-            return self.async_create_entry(data=flat)
+            if CONF_ARCHIVE_FOLDER in flat:
+                flat[CONF_ARCHIVE_FOLDER] = str(flat[CONF_ARCHIVE_FOLDER]).strip()
+            if flat.get(CONF_ARCHIVE_ENABLED):
+                try:
+                    await self.hass.async_add_executor_job(
+                        check_folder, flat.get(CONF_ARCHIVE_FOLDER, ""))
+                except (OSError, ValueError):
+                    errors["base"] = "folder_not_writable"
+            if not errors:
+                return self.async_create_entry(data=flat)
+            current.update(flat)
 
-        current = {**DEFAULTS, CONF_NOTIFY_TYPES: EVENT_TYPES, **self.config_entry.options}
         notify_services = sorted(
             f"notify.{name}" for name in self.hass.services.async_services_for_domain("notify")
         )
@@ -233,7 +258,8 @@ class TapoC460OptionsFlow(OptionsFlow):
                 else:
                     marker = vol.Required(key, default=current[key])
                 fields[marker] = selectors[key]
-            schema[vol.Required(name)] = section(
-                vol.Schema(fields), {"collapsed": name == "battery"}
-            )
-        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))
+            collapsed = name == "battery" or (
+                name == "clip_copies" and not current[CONF_ARCHIVE_ENABLED] and not errors)
+            schema[vol.Required(name)] = section(vol.Schema(fields), {"collapsed": collapsed})
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema),
+                                    errors=errors)

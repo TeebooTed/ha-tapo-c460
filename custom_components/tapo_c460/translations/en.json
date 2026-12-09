@@ -49,7 +49,7 @@
     "step": {
       "init": {
         "title": "Tapo C460 settings",
-        "description": "Changes take effect right away. Only changing the live view method or the local feed restarts the integration.",
+        "description": "Changes take effect right away. Only changing the live view method, the local feed or the clip folder settings restarts the integration.",
         "sections": {
           "detections": {
             "name": "Detections",
@@ -93,6 +93,22 @@
               "local_feed": "Lets camera.record, HLS and other stream users read the video. It only opens the camera while something reads it. Always on with Home Assistant streaming. Don't turn on Preload stream for this camera: it would keep it awake."
             }
           },
+          "clip_copies": {
+            "name": "Save detection clips",
+            "description": "Copies the clip the camera records for each detection from its microSD card to a folder, such as a NAS. You keep the clips even if the camera is stolen. Each copy wakes the camera for a few seconds.",
+            "data": {
+              "archive_enabled": "Save a copy of each detection clip",
+              "archive_folder": "Clip folder",
+              "archive_max_minutes": "Keep at most",
+              "archive_max_age_hours": "Also delete clips older than"
+            },
+            "data_description": {
+              "archive_enabled": "Clips are copied a minute or two after the detection, once the camera has finished recording them. Paused while the battery saver is active.",
+              "archive_folder": "For a NAS, add it under Settings > System > Storage > Add network storage (usage: Media), then use a folder inside it, such as /media/nas/tapo_c460. Use a folder only for this camera.",
+              "archive_max_minutes": "Total footage kept, in minutes. Once the folder holds more, the oldest clips are deleted. Only clips this integration saved are ever deleted.",
+              "archive_max_age_hours": "Optional, on top of the limit above. 0 turns it off."
+            }
+          },
           "battery": {
             "name": "Battery saving",
             "description": "Limits how often Home Assistant wakes the camera in the background.",
@@ -109,6 +125,9 @@
           }
         }
       }
+    },
+    "error": {
+      "folder_not_writable": "Home Assistant cannot write to the clip folder. Use an absolute path, such as a folder under /media, and check that the network storage is connected."
     }
   },
   "selector": {
@@ -125,6 +144,35 @@
         "vehicle": "Vehicle",
         "pet": "Pet",
         "detection": "Other detections"
+      }
+    }
+  },
+  "issues": {
+    "sd_card_problem": {
+      "title": "{name}: microSD card problem",
+      "description": "The camera reports its microSD card as **{status}**. Detections are read from the card, so no new detections (or saved clips) will arrive until it is fixed.\n\nCheck that a card is inserted, then open the camera in the Tapo app (Settings > Storage & Recording) to format or repair it. This message clears by itself once the card is working."
+    },
+    "camera_locked": {
+      "title": "{name}: logins temporarily blocked",
+      "description": "The camera has blocked logins after too many attempts, usually caused by a wrong password. It unblocks itself after about 30 minutes.\n\nIf you changed your TP-Link password, update it with Reconfigure on the integration's entry. This message clears by itself once the camera answers again."
+    },
+    "camera_unreachable": {
+      "title": "{name}: camera not answering",
+      "description": "The camera at {host} hasn't answered for {hours} hours. It may be out of battery or Wi-Fi range, or it may have a new IP address.\n\nCheck it in the Tapo app. If the IP address changed, give it a fixed address in your router and use Reconfigure on the integration's entry. This message clears by itself once the camera answers again."
+    },
+    "archive_folder_not_writable": {
+      "title": "{name}: can't save detection clips",
+      "description": "Home Assistant can't write to the clip folder `{folder}` ({error}). Detections and notifications still work, but clips aren't being copied.\n\nIf it's on a NAS, check under Settings > System > Storage that the network storage is connected. To use a different folder, change it in the integration's settings. This message clears by itself once a clip is saved again."
+    }
+  },
+  "entity": {
+    "select": {
+      "night_vision": {
+        "state": {
+          "inf_night_vision": "Infrared (black and white)",
+          "wtl_night_vision": "Full color (spotlight)",
+          "md_night_vision": "Smart (color when motion is detected)"
+        }
       }
     }
   }

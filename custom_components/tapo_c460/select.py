@@ -8,9 +8,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TapoC460ConfigEntry
+from .controls import BY_KEY, SELECT
 from .const import CONF_STREAM_QUALITY, STREAM_QUALITIES
 from .coordinator import TapoC460Coordinator
-from .entity import TapoC460Entity
+from .entity import TapoC460Entity, TapoControlEntity
 
 
 async def async_setup_entry(
@@ -18,7 +19,11 @@ async def async_setup_entry(
     entry: TapoC460ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([StreamQualitySelect(entry.runtime_data)])
+    c = entry.runtime_data
+    entities: list[SelectEntity] = [StreamQualitySelect(c)]
+    entities += [ControlSelect(c, BY_KEY[key]) for key in c.supported_controls
+                 if BY_KEY[key].platform == SELECT]
+    async_add_entities(entities)
 
 
 class StreamQualitySelect(TapoC460Entity, SelectEntity):
@@ -42,3 +47,26 @@ class StreamQualitySelect(TapoC460Entity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         self.set_option(CONF_STREAM_QUALITY, option)
+
+
+class ControlSelect(TapoControlEntity, SelectEntity):
+    """A camera setting with fixed choices (night vision mode)."""
+
+    def __init__(self, coordinator: TapoC460Coordinator, control) -> None:
+        super().__init__(coordinator, control)
+        self._attr_translation_key = control.key
+
+    @property
+    def options(self) -> list[str]:
+        options = list(self.control.options)
+        current = self.control_value
+        if current and current not in options:
+            options.append(current)  # a mode this firmware has that we don't know
+        return options
+
+    @property
+    def current_option(self) -> str | None:
+        return self.control_value
+
+    async def async_select_option(self, option: str) -> None:
+        await self.coordinator.async_set_control(self.control.key, option)

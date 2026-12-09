@@ -7,6 +7,8 @@ MANUFACTURER = "TP-Link"
 
 # Bus event fired for every new detection. Use it in automations.
 EVENT_DETECTION = f"{DOMAIN}_event"
+# Bus event fired when a detection's clip has been copied to the clip folder.
+EVENT_CLIP_SAVED = f"{DOMAIN}_clip_saved"
 
 CONF_CLOUD_PASSWORD = "cloud_password"
 
@@ -23,6 +25,10 @@ CONF_STREAM_QUALITY = "stream_quality"
 CONF_NOTIFY_ENABLED = "notify_enabled"
 CONF_LIVE_VIEW = "live_view"
 CONF_LOCAL_FEED = "local_feed"
+CONF_ARCHIVE_ENABLED = "archive_enabled"
+CONF_ARCHIVE_FOLDER = "archive_folder"
+CONF_ARCHIVE_MAX_MIN = "archive_max_minutes"
+CONF_ARCHIVE_MAX_AGE_H = "archive_max_age_hours"
 
 LIVE_VIEW_DIRECT = "direct"  # pytapo answers the browser's WebRTC offer itself
 LIVE_VIEW_HA = "home_assistant"  # go2rtc/HLS read the local feed
@@ -53,6 +59,10 @@ DEFAULTS = {
     CONF_LOCAL_FEED: DEFAULT_LOCAL_FEED,
     CONF_NOTIFY_ENABLED: DEFAULT_NOTIFY_ENABLED,
     CONF_NOTIFY_SERVICE: DEFAULT_NOTIFY_SERVICE,
+    CONF_ARCHIVE_ENABLED: False,
+    CONF_ARCHIVE_FOLDER: "/media/tapo_c460",
+    CONF_ARCHIVE_MAX_MIN: 60,
+    CONF_ARCHIVE_MAX_AGE_H: 0,
 }
 
 # Settings screen layout: section -> option keys, in display order.
@@ -60,6 +70,8 @@ OPTION_SECTIONS = {
     "detections": [CONF_EVENT_INTERVAL, CONF_MOTION_RESET, CONF_SNAPSHOT_ON_EVENT],
     "notifications": [CONF_NOTIFY_ENABLED, CONF_NOTIFY_SERVICE, CONF_NOTIFY_TYPES],
     "live_view": [CONF_LIVE_VIEW, CONF_STREAM_QUALITY, CONF_LOCAL_FEED],
+    "clip_copies": [CONF_ARCHIVE_ENABLED, CONF_ARCHIVE_FOLDER, CONF_ARCHIVE_MAX_MIN,
+                    CONF_ARCHIVE_MAX_AGE_H],
     "battery": [CONF_STATUS_INTERVAL, CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE],
 }
 
@@ -68,6 +80,7 @@ LIVE_OPTIONS = {
     CONF_EVENT_INTERVAL, CONF_MOTION_RESET, CONF_SNAPSHOT_ON_EVENT,
     CONF_STATUS_INTERVAL, CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE,
     CONF_STREAM_QUALITY, CONF_NOTIFY_ENABLED, CONF_NOTIFY_SERVICE, CONF_NOTIFY_TYPES,
+    CONF_ARCHIVE_MAX_MIN, CONF_ARCHIVE_MAX_AGE_H,
 }
 
 MIN_EVENT_INTERVAL = 15
@@ -95,4 +108,4 @@ ALARM_TYPE_MAP: dict[int, str] = {
     6: EVENT_PERSON,  # reported by other Tapo users
 }
 
-PLATFORMS = ["camera", "event", "binary_sensor", "sensor", "button", "switch", "select", "number"]
+PLATFORMS = ["camera", "event", "binary_sensor", "sensor", "button", "switch", "select", "number", "siren"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -10,7 +11,20 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
-from .const import CONF_CLOUD_PASSWORD, DEFAULTS, DOMAIN, LIVE_OPTIONS, MANUFACTURER, PLATFORMS
+from .archive import ArchiveSettings, ClipArchiver, check_folder
+from .const import (
+    CONF_ARCHIVE_ENABLED,
+    CONF_ARCHIVE_FOLDER,
+    CONF_ARCHIVE_MAX_AGE_H,
+    CONF_ARCHIVE_MAX_MIN,
+    CONF_CLOUD_PASSWORD,
+    DEFAULTS,
+    DOMAIN,
+    LIVE_OPTIONS,
+    MANUFACTURER,
+    PLATFORMS,
+)
+from .issues import ISSUE_ARCHIVE, clear_all, set_issue
 from .coordinator import TapoC460Coordinator, create_client
 from .live import LiveFeed, LiveFeedView
 
@@ -50,6 +64,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TapoC460ConfigEntry) -> 
     )
     coordinator.device_id = device.id
 
+    await _async_setup_archive(hass, entry, coordinator)
+
     coordinator.live_feed = LiveFeed(hass, coordinator)
     domain_data["feeds"][entry.entry_id] = coordinator.live_feed
 
@@ -57,6 +73,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: TapoC460ConfigEntry) -> 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
+
+
+async def _async_setup_archive(hass: HomeAssistant, entry: TapoC460ConfigEntry,
+                               coordinator: TapoC460Coordinator) -> None:
+    o = {**DEFAULTS, **entry.options}
+    if not o[CONF_ARCHIVE_ENABLED]:
+        set_issue(hass, entry, ISSUE_ARCHIVE, False)
+        return
+    folder = str(o[CONF_ARCHIVE_FOLDER])
+    try:
+        await hass.async_add_executor_job(check_folder, folder)
+    except (OSError, ValueError) as err:
+        # Network storage may be offline; detections still work without copies.
+        set_issue(hass, entry, ISSUE_ARCHIVE, True, {"folder": folder, "error": str(err)})
+        return
+    set_issue(hass, entry, ISSUE_ARCHIVE, False)
+    coordinator.archiver = ClipArchiver(hass, coordinator, ArchiveSettings(
+        folder=Path(folder),
+        max_total=float(o[CONF_ARCHIVE_MAX_MIN]) * 60,
+        max_age=float(o[CONF_ARCHIVE_MAX_AGE_H]) * 3600,
+    ))
+    coordinator.archiver.start()
 
 
 def changed_options(old: dict[str, Any], new: dict[str, Any]) -> set[str]:
@@ -81,4 +119,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: TapoC460ConfigEntry) ->
         feed = hass.data[DOMAIN]["feeds"].pop(entry.entry_id, None)
         if feed is not None:
             await feed.async_stop()
+        if entry.runtime_data.archiver is not None:
+            await entry.runtime_data.archiver.async_stop()
     return ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: TapoC460ConfigEntry) -> None:
+    """Clear this camera's Repairs entries when it is removed."""
+    clear_all(hass, entry)
