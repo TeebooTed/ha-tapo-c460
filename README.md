@@ -141,6 +141,12 @@ Open *Settings > Devices & services > Tapo C460 > ⚙ (Configure)*. Settings are
 - **Battery saver below** (default 20 %). Below this level, and only while not charging, detection checks happen only with the battery reading. Live view and buttons still work.
 - **Reuse a still image for up to** (default 10 min). Dashboards showing the camera picture won't wake it more often than this.
 
+**Event log** (collapsed until turned on; see [Event log](#event-log))
+
+- **Write an event log** (off).
+- **Log folder**: for example `/media/tapo_c460_logs`.
+- **Keep logs for** (default 14 days).
+
 **Other places to change things**
 
 - **Camera got a new IP address?** Home Assistant notices on its own (from your network's DHCP) and updates it. **Changed your TP-Link password,** or the address wasn't picked up? Use *⋮ > Reconfigure* on the integration's entry. Settings, entities and history are kept, and it checks that the same camera answers.
@@ -230,6 +236,16 @@ The camera records a clip to its microSD card for every detection. Turn on *Save
 - **Automations:** a `tapo_c460_clip_saved` event fires for each copy, with `path`, `thumbnail`, `detection_type`, `start` and `duration`.
 
 For a NAS, add it first under *Settings > System > Storage > Add network storage* (usage: Media).
+
+### Event log
+
+Turn on *Event log* (under **Settings**, off by default) to write a row to a CSV file for every detection and every saved clip. It's meant for tuning and analysis: reviewing what the camera reported over days or weeks, or charting it in a spreadsheet.
+
+- **Where:** one file per day, `<folder>/tapo_c460_events_YYYY-MM-DD.csv`. Use an absolute path such as `/media/tapo_c460_logs`.
+- **Columns:** `timestamp_local`, `timestamp_utc`, `camera`, `model`, `event_kind` (`detection` or `clip_saved`), `alarm_type`, `labels` (e.g. `motion+person`), `events_1` (the raw camera bitfield), `motion_score_pct`, `clip_file`, `clip_duration_s`, `person`, `person_confidence`, `record_lag_s`, and `raw` (the raw camera event as JSON). The Kasa EC70 integration writes the same columns, so logs from both cameras concatenate cleanly.
+- **Retention:** the newest *Keep logs for* daily files are kept (default 14); older files are deleted automatically. Only files this integration wrote (`tapo_c460_events_*.csv`) are ever deleted.
+- **Battery:** writing the log never contacts the camera. Rows are written from detections the integration already fetched.
+- **Scope:** this logs only what the integration itself sees. It does not include phone-push labels or anything you score by hand.
 
 ### Repairs
 
@@ -326,6 +342,7 @@ ha-tapo-c460/
 │   ├── camera.py          # Camera entity: live view, stills, local feed source
 │   ├── live.py            # Local MPEG-TS feed served to Home Assistant
 │   ├── archive.py         # Copies detection clips from the microSD card to a folder
+│   ├── eventlog.py        # Optional CSV log of detections and saved clips
 │   ├── controls.py        # Camera settings exposed as entities
 │   ├── insight.py         # Battery and solar insight (daily use, charge, days left)
 │   ├── issues.py          # Repairs entries

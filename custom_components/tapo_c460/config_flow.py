@@ -29,6 +29,9 @@ from .const import (
     CONF_ARCHIVE_MAX_MIN,
     CONF_CLOUD_PASSWORD,
     CONF_EVENT_INTERVAL,
+    CONF_EVENTLOG_ENABLED,
+    CONF_EVENTLOG_FOLDER,
+    CONF_EVENTLOG_KEEP_DAYS,
     CONF_LIVE_VIEW,
     CONF_LOCAL_FEED,
     CONF_MIN_BATTERY,
@@ -279,12 +282,17 @@ def _field_selectors(notify_services: list[str]) -> dict[str, Any]:
         CONF_ARCHIVE_MAX_AGE_H: selector.NumberSelector(selector.NumberSelectorConfig(
             min=0, max=8760, step=1, unit_of_measurement="h",
             mode=selector.NumberSelectorMode.BOX)),
+        CONF_EVENTLOG_ENABLED: selector.BooleanSelector(),
+        CONF_EVENTLOG_FOLDER: selector.TextSelector(),
+        CONF_EVENTLOG_KEEP_DAYS: selector.NumberSelector(selector.NumberSelectorConfig(
+            min=1, max=365, step=1, unit_of_measurement="d",
+            mode=selector.NumberSelectorMode.BOX)),
     }
 
 
 INT_OPTIONS = (CONF_EVENT_INTERVAL, CONF_MOTION_RESET, CONF_STATUS_INTERVAL,
                CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE, CONF_ARCHIVE_MAX_MIN,
-               CONF_ARCHIVE_MAX_AGE_H, CONF_NOTIFY_COOLDOWN,
+               CONF_ARCHIVE_MAX_AGE_H, CONF_NOTIFY_COOLDOWN, CONF_EVENTLOG_KEEP_DAYS,
                *(mode_key(m, "interval") for m in PROFILE_MODES))
 # Kept from the current options: set by entities, not on the form.
 INTERNAL_OPTIONS = (CONF_MODE, CONF_NOTIFY_PAUSED_UNTIL)
@@ -308,12 +316,20 @@ class TapoC460OptionsFlow(OptionsFlow):
             flat.setdefault(CONF_NOTIFY_TYPES, EVENT_TYPES)
             if CONF_ARCHIVE_FOLDER in flat:
                 flat[CONF_ARCHIVE_FOLDER] = str(flat[CONF_ARCHIVE_FOLDER]).strip()
+            if CONF_EVENTLOG_FOLDER in flat:
+                flat[CONF_EVENTLOG_FOLDER] = str(flat[CONF_EVENTLOG_FOLDER]).strip()
             if flat.get(CONF_ARCHIVE_ENABLED):
                 try:
                     await self.hass.async_add_executor_job(
                         check_folder, flat.get(CONF_ARCHIVE_FOLDER, ""))
                 except (OSError, ValueError):
                     errors["base"] = "folder_not_writable"
+            if flat.get(CONF_EVENTLOG_ENABLED):
+                try:
+                    await self.hass.async_add_executor_job(
+                        check_folder, flat.get(CONF_EVENTLOG_FOLDER, ""))
+                except (OSError, ValueError):
+                    errors["base"] = "log_folder_not_writable"
             if not errors:
                 for key in INTERNAL_OPTIONS:
                     if key in self.config_entry.options:
@@ -335,7 +351,8 @@ class TapoC460OptionsFlow(OptionsFlow):
                     marker = vol.Required(key, default=current[key])
                 fields[marker] = selectors[key]
             collapsed = name in ("battery", "modes") or (
-                name == "clip_copies" and not current[CONF_ARCHIVE_ENABLED] and not errors)
+                name == "clip_copies" and not current[CONF_ARCHIVE_ENABLED] and not errors) or (
+                name == "logging" and not current[CONF_EVENTLOG_ENABLED] and not errors)
             schema[vol.Required(name)] = section(vol.Schema(fields), {"collapsed": collapsed})
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema),
                                     errors=errors)
