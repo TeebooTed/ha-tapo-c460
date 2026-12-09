@@ -4,7 +4,7 @@
 
 <p align="center"><strong>Local control, live view and detection events for the battery/solar TP-Link Tapo C460, with no cloud and no RTSP.</strong></p>
 
-<p align="center">nDescc is a project of TeebooTed.</p>
+<p align="center">A project of nDessk</p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/TeebooTed/ha-tapo-c460"></a>
