@@ -111,3 +111,35 @@ def test_parse_events_1_is_tolerant():
     assert parse_events_1("abc") is None
     assert labels_from_events1(34) == (["motion", "person"], 0)
     assert labels_from_events1(36) == (["person"], 4)
+
+
+async def test_event_log_writes_detection_row(hass: HomeAssistant, fake, patched, tmp_path):
+    import csv as _csv
+
+    entry = await setup(hass)
+    folder = tmp_path / "logs"
+    entry.runtime_data.event_log.configure(True, str(folder), 14)
+
+    await detect(hass, fake, entry, alarm_type=6, events_1=34)
+    await hass.async_block_till_done()
+
+    files = list(folder.glob("tapo_c460_events_*.csv"))
+    assert len(files) == 1
+    rows = list(_csv.DictReader(files[0].open()))
+    row = next(r for r in rows if r["event_kind"] == "detection")
+    assert row["model"] == "C460"
+    assert row["camera"] == "Backyard"
+    assert row["alarm_type"] == "6"
+    assert row["labels"] == "motion+person"
+    assert row["events_1"] == "34"
+    assert row["raw"]  # the raw camera event is captured
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_event_log_off_writes_nothing(hass: HomeAssistant, fake, patched, tmp_path):
+    entry = await setup(hass)
+    entry.runtime_data.event_log.configure(False, str(tmp_path / "logs"), 14)
+    await detect(hass, fake, entry, alarm_type=2, events_1=2)
+    await hass.async_block_till_done()
+    assert not list((tmp_path / "logs").glob("*.csv"))
+    assert await hass.config_entries.async_unload(entry.entry_id)

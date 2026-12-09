@@ -150,6 +150,20 @@
               "archive_max_age_hours": "Optional, on top of the limit above. 0 turns it off."
             }
           },
+          "logging": {
+            "name": "Event log",
+            "description": "Writes a row to a CSV file for every detection and saved clip, so you can review or chart what the camera reported over time. One file per day, per camera.",
+            "data": {
+              "eventlog_enabled": "Write an event log",
+              "eventlog_folder": "Log folder",
+              "eventlog_keep_days": "Keep logs for"
+            },
+            "data_description": {
+              "eventlog_enabled": "Off by default. Logs only what this integration sees \u2014 detection type, labels, clip file and timing. It does not include phone-push labels or anything you score by hand.",
+              "eventlog_folder": "An absolute path, such as /media/tapo_c460_logs. Files are named tapo_c460_events_YYYY-MM-DD.csv.",
+              "eventlog_keep_days": "Number of daily files to keep. Older files are deleted automatically."
+            }
+          },
           "battery": {
             "name": "Battery saving",
             "description": "Limits how often Home Assistant wakes the camera in the background.",
@@ -168,7 +182,8 @@
       }
     },
     "error": {
-      "folder_not_writable": "Home Assistant cannot write to the clip folder. Use an absolute path, such as a folder under /media, and check that the network storage is connected."
+      "folder_not_writable": "Home Assistant cannot write to the clip folder. Use an absolute path, such as a folder under /media, and check that the network storage is connected.",
+      "log_folder_not_writable": "Home Assistant cannot write to the event-log folder. Use an absolute path, such as a folder under /media, and check that the network storage is connected."
     }
   },
   "selector": {

@@ -214,6 +214,11 @@ class ClipArchiver:
             "device_id": self.coordinator.device_id,
             "camera_entity_id": self.coordinator.camera_entity_id,
         })
+        await self.coordinator.event_log.log(
+            "clip_saved", start=det.start, camera=self.coordinator.config_entry.title,
+            alarm_type=det.alarm_type, labels=det.labels, events_1=det.events_1,
+            clip_file=final.name, clip_duration_s=duration,
+        )
         await self.async_enforce_limits()
         return True
 

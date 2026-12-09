@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from . import controls as ctl
+from .eventlog import EventLog
 from .issues import ISSUE_LOCKED, ISSUE_SD_CARD, ISSUE_UNREACHABLE, set_issue
 from .const import (
     ALARM_TYPE_MAP,
@@ -30,6 +31,9 @@ from .const import (
     DEFAULTS,
     CONF_CLOUD_PASSWORD,
     CONF_EVENT_INTERVAL,
+    CONF_EVENTLOG_ENABLED,
+    CONF_EVENTLOG_FOLDER,
+    CONF_EVENTLOG_KEEP_DAYS,
     CONF_MIN_BATTERY,
     CONF_NOTIFY_ACTIONS,
     CONF_NOTIFY_COOLDOWN,
@@ -251,6 +255,8 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_notified = 0.0
         self.battery_history = None  # BatteryHistory, set by __init__
         self.modes = None  # ModeManager, set by __init__
+        self.event_log = EventLog(hass, "tapo_c460", "C460")
+        self._configure_event_log()
         self._failing_since: float | None = None
 
     # ---- settings ------------------------------------------------------
@@ -259,9 +265,15 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
     def stream_quality(self) -> str:
         return self.options.get(CONF_STREAM_QUALITY, DEFAULT_STREAM_QUALITY)
 
+    def _configure_event_log(self) -> None:
+        o = {**DEFAULTS, **self.options}
+        self.event_log.configure(o[CONF_EVENTLOG_ENABLED], o[CONF_EVENTLOG_FOLDER],
+                                 o[CONF_EVENTLOG_KEEP_DAYS])
+
     def apply_options(self, options: dict[str, Any]) -> None:
         """Take changed settings into use without restarting anything."""
         self.options = {**options}
+        self._configure_event_log()
         self.update_interval = timedelta(
             seconds=self.options.get(CONF_EVENT_INTERVAL, DEFAULT_EVENT_INTERVAL)
         )
@@ -526,6 +538,10 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         async_dispatcher_send(self.hass, self.signal("detection"), det)
         self.hass.bus.async_fire(
             EVENT_DETECTION, det.as_event_data(self.device_id, self.camera_entity_id)
+        )
+        await self.event_log.log(
+            "detection", start=det.start, camera=self.config_entry.title,
+            alarm_type=det.alarm_type, labels=det.labels, events_1=det.events_1, raw=det.raw,
         )
         await self._notify(det)
 

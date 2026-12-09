@@ -36,6 +36,9 @@ CONF_MODE = "mode"  # current mode; set by the Mode entity, not on the form
 CONF_MODE_PRESENCE = "mode_presence"
 CONF_NIGHT_START = "night_start"
 CONF_NIGHT_END = "night_end"
+CONF_EVENTLOG_ENABLED = "eventlog_enabled"
+CONF_EVENTLOG_FOLDER = "eventlog_folder"
+CONF_EVENTLOG_KEEP_DAYS = "eventlog_keep_days"
 
 MODE_OFF = "off"
 MODE_HOME = "home"
@@ -93,6 +96,9 @@ DEFAULTS = {
     CONF_MODE_PRESENCE: [],
     CONF_NIGHT_START: "22:00:00",
     CONF_NIGHT_END: "06:00:00",
+    CONF_EVENTLOG_ENABLED: False,
+    CONF_EVENTLOG_FOLDER: "/media/tapo_c460_logs",
+    CONF_EVENTLOG_KEEP_DAYS: 14,
     "home_notify": False, "home_privacy": False, "home_interval": 120,
     "away_notify": True, "away_privacy": False, "away_interval": 120,
     "night_notify": True, "night_privacy": False, "night_interval": 60,
@@ -111,6 +117,7 @@ OPTION_SECTIONS = {
     "clip_copies": [CONF_ARCHIVE_ENABLED, CONF_ARCHIVE_FOLDER, CONF_ARCHIVE_MAX_MIN,
                     CONF_ARCHIVE_MAX_AGE_H],
     "battery": [CONF_STATUS_INTERVAL, CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE],
+    "logging": [CONF_EVENTLOG_ENABLED, CONF_EVENTLOG_FOLDER, CONF_EVENTLOG_KEEP_DAYS],
 }
 
 # Options applied on the fly. Changing any other option reloads the integration.
@@ -122,6 +129,7 @@ LIVE_OPTIONS = {
     CONF_NOTIFY_COOLDOWN, CONF_NOTIFY_ACTIONS, CONF_NOTIFY_PAUSED_UNTIL,
     CONF_MODE, CONF_MODE_PRESENCE, CONF_NIGHT_START, CONF_NIGHT_END,
     *(f"{m}_{k}" for m in ("home", "away", "night") for k in ("notify", "privacy", "interval")),
+    CONF_EVENTLOG_ENABLED, CONF_EVENTLOG_FOLDER, CONF_EVENTLOG_KEEP_DAYS,
 }
 
 MIN_EVENT_INTERVAL = 15
