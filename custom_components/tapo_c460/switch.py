@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import time
+
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import TapoC460ConfigEntry
 from .controls import BY_KEY, SWITCH
-from .const import CONF_NOTIFY_ENABLED, CONF_NOTIFY_SERVICE, DEFAULT_NOTIFY_ENABLED
+from .const import (
+    CONF_NOTIFY_ENABLED,
+    CONF_NOTIFY_PAUSED_UNTIL,
+    CONF_NOTIFY_SERVICE,
+    DEFAULT_NOTIFY_ENABLED,
+)
 from .coordinator import TapoC460Coordinator
 from .entity import TapoC460Entity, TapoControlEntity
 
@@ -47,11 +55,16 @@ class NotificationsSwitch(TapoC460Entity, SwitchEntity):
     @property
     def extra_state_attributes(self) -> dict:
         service = self.coordinator.options.get(CONF_NOTIFY_SERVICE) or None
+        paused = self.coordinator.notify_paused_until
         return {"notify_service": service,
+                "paused_until": dt_util.utc_from_timestamp(paused).isoformat()
+                if paused > time.time() else None,
                 "note": None if service else "Choose a notify service in the integration's settings"}
 
     async def async_turn_on(self, **kwargs) -> None:
-        self.set_option(CONF_NOTIFY_ENABLED, True)
+        entry = self.coordinator.config_entry
+        self.hass.config_entries.async_update_entry(entry, options={
+            **entry.options, CONF_NOTIFY_ENABLED: True, CONF_NOTIFY_PAUSED_UNTIL: 0})
 
     async def async_turn_off(self, **kwargs) -> None:
         self.set_option(CONF_NOTIFY_ENABLED, False)

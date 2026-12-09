@@ -29,6 +29,29 @@ CONF_ARCHIVE_ENABLED = "archive_enabled"
 CONF_ARCHIVE_FOLDER = "archive_folder"
 CONF_ARCHIVE_MAX_MIN = "archive_max_minutes"
 CONF_ARCHIVE_MAX_AGE_H = "archive_max_age_hours"
+CONF_NOTIFY_COOLDOWN = "notify_cooldown"
+CONF_NOTIFY_ACTIONS = "notify_actions"
+CONF_NOTIFY_PAUSED_UNTIL = "notify_paused_until"  # set by "Pause alerts"; not on the form
+CONF_MODE = "mode"  # current mode; set by the Mode entity, not on the form
+CONF_MODE_PRESENCE = "mode_presence"
+CONF_NIGHT_START = "night_start"
+CONF_NIGHT_END = "night_end"
+
+MODE_OFF = "off"
+MODE_HOME = "home"
+MODE_AWAY = "away"
+MODE_NIGHT = "night"
+MODES = [MODE_OFF, MODE_HOME, MODE_AWAY, MODE_NIGHT]
+PROFILE_MODES = [MODE_HOME, MODE_AWAY, MODE_NIGHT]
+
+
+def mode_key(mode: str, setting: str) -> str:
+    """Option key for one mode's setting, e.g. away_interval."""
+    return f"{mode}_{setting}"
+
+
+MODE_SETTINGS = ("notify", "privacy", "interval")
+PAUSE_SECONDS = 3600
 
 LIVE_VIEW_DIRECT = "direct"  # pytapo answers the browser's WebRTC offer itself
 LIVE_VIEW_HA = "home_assistant"  # go2rtc/HLS read the local feed
@@ -63,12 +86,27 @@ DEFAULTS = {
     CONF_ARCHIVE_FOLDER: "/media/tapo_c460",
     CONF_ARCHIVE_MAX_MIN: 60,
     CONF_ARCHIVE_MAX_AGE_H: 0,
+    CONF_NOTIFY_COOLDOWN: 60,
+    CONF_NOTIFY_ACTIONS: True,
+    CONF_NOTIFY_PAUSED_UNTIL: 0,
+    CONF_MODE: MODE_OFF,
+    CONF_MODE_PRESENCE: [],
+    CONF_NIGHT_START: "22:00:00",
+    CONF_NIGHT_END: "06:00:00",
+    "home_notify": False, "home_privacy": False, "home_interval": 300,
+    "away_notify": True, "away_privacy": False, "away_interval": 30,
+    "night_notify": True, "night_privacy": False, "night_interval": 60,
 }
 
 # Settings screen layout: section -> option keys, in display order.
 OPTION_SECTIONS = {
     "detections": [CONF_EVENT_INTERVAL, CONF_MOTION_RESET, CONF_SNAPSHOT_ON_EVENT],
-    "notifications": [CONF_NOTIFY_ENABLED, CONF_NOTIFY_SERVICE, CONF_NOTIFY_TYPES],
+    "notifications": [CONF_NOTIFY_ENABLED, CONF_NOTIFY_SERVICE, CONF_NOTIFY_TYPES,
+                      CONF_NOTIFY_COOLDOWN, CONF_NOTIFY_ACTIONS],
+    "modes": [CONF_MODE_PRESENCE, CONF_NIGHT_START, CONF_NIGHT_END,
+              "home_notify", "home_privacy", "home_interval",
+              "away_notify", "away_privacy", "away_interval",
+              "night_notify", "night_privacy", "night_interval"],
     "live_view": [CONF_LIVE_VIEW, CONF_STREAM_QUALITY, CONF_LOCAL_FEED],
     "clip_copies": [CONF_ARCHIVE_ENABLED, CONF_ARCHIVE_FOLDER, CONF_ARCHIVE_MAX_MIN,
                     CONF_ARCHIVE_MAX_AGE_H],
@@ -81,6 +119,9 @@ LIVE_OPTIONS = {
     CONF_STATUS_INTERVAL, CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE,
     CONF_STREAM_QUALITY, CONF_NOTIFY_ENABLED, CONF_NOTIFY_SERVICE, CONF_NOTIFY_TYPES,
     CONF_ARCHIVE_MAX_MIN, CONF_ARCHIVE_MAX_AGE_H,
+    CONF_NOTIFY_COOLDOWN, CONF_NOTIFY_ACTIONS, CONF_NOTIFY_PAUSED_UNTIL,
+    CONF_MODE, CONF_MODE_PRESENCE, CONF_NIGHT_START, CONF_NIGHT_END,
+    *(f"{m}_{k}" for m in ("home", "away", "night") for k in ("notify", "privacy", "interval")),
 }
 
 MIN_EVENT_INTERVAL = 15

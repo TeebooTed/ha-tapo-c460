@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -17,6 +18,8 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
+from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .archive import check_folder
 from .const import (
@@ -29,7 +32,14 @@ from .const import (
     CONF_LIVE_VIEW,
     CONF_LOCAL_FEED,
     CONF_MIN_BATTERY,
+    CONF_MODE,
+    CONF_MODE_PRESENCE,
     CONF_MOTION_RESET,
+    CONF_NIGHT_END,
+    CONF_NIGHT_START,
+    CONF_NOTIFY_ACTIONS,
+    CONF_NOTIFY_COOLDOWN,
+    CONF_NOTIFY_PAUSED_UNTIL,
     CONF_NOTIFY_ENABLED,
     CONF_NOTIFY_SERVICE,
     CONF_NOTIFY_TYPES,
@@ -43,7 +53,9 @@ from .const import (
     LIVE_VIEW_MODES,
     MIN_EVENT_INTERVAL,
     OPTION_SECTIONS,
+    PROFILE_MODES,
     STREAM_QUALITIES,
+    mode_key,
 )
 from .coordinator import basic_info_of, create_client
 
@@ -67,6 +79,18 @@ def _error_key(err: Exception) -> str:
     if "auth" in text or "password" in text or "-40401" in text:
         return "invalid_auth"
     return "cannot_connect"
+
+
+TAPO_MEDIA_PORT = 8800
+
+
+async def _port_open(host: str, port: int, timeout: float = 3) -> bool:
+    try:
+        _reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+    except (OSError, asyncio.TimeoutError):
+        return False
+    writer.close()
+    return True
 
 
 def _mac(info: dict) -> str:
@@ -106,6 +130,42 @@ class TapoC460ConfigFlow(ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_dhcp(self, discovery_info: DhcpServiceInfo) -> ConfigFlowResult:
+        """A TP-Link device appeared on the network (or changed IP address)."""
+        host = discovery_info.ip
+        mac = format_mac(discovery_info.macaddress)
+        await self.async_set_unique_id(mac)
+        # A camera that's already set up: just follow its new address.
+        self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+        for entry in self._async_current_entries():
+            if entry.data.get(CONF_HOST) == host:
+                return self.async_abort(reason="already_configured")
+        # Many TP-Link devices match; only Tapo cameras have their media port open.
+        if not await _port_open(host, TAPO_MEDIA_PORT):
+            return self.async_abort(reason="not_tapo_camera")
+        self._discovered_host = host
+        self.context["title_placeholders"] = {"host": host}
+        return await self.async_step_discovery_confirm()
+
+    async def async_step_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        host = self._discovered_host
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            info, errors = await self._try_login(host, user_input[CONF_CLOUD_PASSWORD])
+            if info is not None:
+                return self.async_create_entry(
+                    title=info.get("device_alias") or f"Tapo C460 ({host})",
+                    data={CONF_HOST: host, CONF_CLOUD_PASSWORD: user_input[CONF_CLOUD_PASSWORD]},
+                )
+        return self.async_show_form(
+            step_id="discovery_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_CLOUD_PASSWORD): PASSWORD_SELECTOR}),
+            description_placeholders={"host": host},
+            errors=errors,
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -201,6 +261,16 @@ def _field_selectors(notify_services: list[str]) -> dict[str, Any]:
             )
         ),
         CONF_SNAPSHOT_MAX_AGE: _seconds(10, 86400),
+        CONF_NOTIFY_COOLDOWN: _seconds(0, 3600),
+        CONF_NOTIFY_ACTIONS: selector.BooleanSelector(),
+        CONF_MODE_PRESENCE: selector.EntitySelector(selector.EntitySelectorConfig(
+            domain=["person", "device_tracker", "zone", "group", "binary_sensor",
+                    "input_boolean"], multiple=True)),
+        CONF_NIGHT_START: selector.TimeSelector(),
+        CONF_NIGHT_END: selector.TimeSelector(),
+        **{mode_key(m, "notify"): selector.BooleanSelector() for m in PROFILE_MODES},
+        **{mode_key(m, "privacy"): selector.BooleanSelector() for m in PROFILE_MODES},
+        **{mode_key(m, "interval"): _seconds(MIN_EVENT_INTERVAL, 3600) for m in PROFILE_MODES},
         CONF_ARCHIVE_ENABLED: selector.BooleanSelector(),
         CONF_ARCHIVE_FOLDER: selector.TextSelector(),
         CONF_ARCHIVE_MAX_MIN: selector.NumberSelector(selector.NumberSelectorConfig(
@@ -214,7 +284,10 @@ def _field_selectors(notify_services: list[str]) -> dict[str, Any]:
 
 INT_OPTIONS = (CONF_EVENT_INTERVAL, CONF_MOTION_RESET, CONF_STATUS_INTERVAL,
                CONF_MIN_BATTERY, CONF_SNAPSHOT_MAX_AGE, CONF_ARCHIVE_MAX_MIN,
-               CONF_ARCHIVE_MAX_AGE_H)
+               CONF_ARCHIVE_MAX_AGE_H, CONF_NOTIFY_COOLDOWN,
+               *(mode_key(m, "interval") for m in PROFILE_MODES))
+# Kept from the current options: set by entities, not on the form.
+INTERNAL_OPTIONS = (CONF_MODE, CONF_NOTIFY_PAUSED_UNTIL)
 
 
 class TapoC460OptionsFlow(OptionsFlow):
@@ -242,6 +315,9 @@ class TapoC460OptionsFlow(OptionsFlow):
                 except (OSError, ValueError):
                     errors["base"] = "folder_not_writable"
             if not errors:
+                for key in INTERNAL_OPTIONS:
+                    if key in self.config_entry.options:
+                        flat[key] = self.config_entry.options[key]
                 return self.async_create_entry(data=flat)
             current.update(flat)
 
@@ -258,7 +334,7 @@ class TapoC460OptionsFlow(OptionsFlow):
                 else:
                     marker = vol.Required(key, default=current[key])
                 fields[marker] = selectors[key]
-            collapsed = name == "battery" or (
+            collapsed = name in ("battery", "modes") or (
                 name == "clip_copies" and not current[CONF_ARCHIVE_ENABLED] and not errors)
             schema[vol.Required(name)] = section(vol.Schema(fields), {"collapsed": collapsed})
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema),

@@ -9,7 +9,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TapoC460ConfigEntry
 from .controls import BY_KEY, SELECT
-from .const import CONF_STREAM_QUALITY, STREAM_QUALITIES
+from .const import CONF_STREAM_QUALITY, MODES, STREAM_QUALITIES
 from .coordinator import TapoC460Coordinator
 from .entity import TapoC460Entity, TapoControlEntity
 
@@ -20,7 +20,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     c = entry.runtime_data
-    entities: list[SelectEntity] = [StreamQualitySelect(c)]
+    entities: list[SelectEntity] = [StreamQualitySelect(c), ModeSelect(c)]
     entities += [ControlSelect(c, BY_KEY[key]) for key in c.supported_controls
                  if BY_KEY[key].platform == SELECT]
     async_add_entities(entities)
@@ -70,3 +70,31 @@ class ControlSelect(TapoControlEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         await self.coordinator.async_set_control(self.control.key, option)
+
+
+class ModeSelect(TapoC460Entity, SelectEntity):
+    """Home / Away / Night: applies that mode's alerts, privacy and check interval."""
+
+    _attr_name = "Mode"
+    _attr_icon = "mdi:home-switch"
+    _attr_options = MODES
+    _attr_translation_key = "mode"
+
+    def __init__(self, coordinator: TapoC460Coordinator) -> None:
+        super().__init__(coordinator, "mode")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def current_option(self) -> str:
+        return self.coordinator.modes.current
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        modes = self.coordinator.modes
+        return {"follows": modes.presence_entities or None}
+
+    async def async_select_option(self, option: str) -> None:
+        await self.coordinator.modes.async_set_mode(option)

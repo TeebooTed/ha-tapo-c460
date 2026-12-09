@@ -29,7 +29,10 @@ from .const import (
     CONF_CLOUD_PASSWORD,
     CONF_EVENT_INTERVAL,
     CONF_MIN_BATTERY,
+    CONF_NOTIFY_ACTIONS,
+    CONF_NOTIFY_COOLDOWN,
     CONF_NOTIFY_ENABLED,
+    CONF_NOTIFY_PAUSED_UNTIL,
     CONF_NOTIFY_SERVICE,
     CONF_NOTIFY_TYPES,
     CONF_STREAM_QUALITY,
@@ -38,8 +41,6 @@ from .const import (
     CONF_STATUS_INTERVAL,
     DEFAULT_EVENT_INTERVAL,
     DEFAULT_MIN_BATTERY,
-    DEFAULT_NOTIFY_ENABLED,
-    DEFAULT_NOTIFY_SERVICE,
     DEFAULT_STREAM_QUALITY,
     DEFAULT_SNAPSHOT_MAX_AGE,
     DEFAULT_SNAPSHOT_ON_EVENT,
@@ -89,6 +90,22 @@ def find_value(data: Any, keys: tuple[str, ...]) -> Any:
             if found is not None:
                 return found
     return None
+
+
+ACTION_PREFIX = "TAPO_C460"
+
+
+def notification_actions(entry_id: str, camera_entity_id: str | None,
+                         siren: bool) -> list[dict[str, str]]:
+    """Buttons for the companion app notification."""
+    actions = []
+    if camera_entity_id:
+        actions.append({"action": "URI", "title": "View live",
+                        "uri": f"entityId:{camera_entity_id}"})
+    if siren:
+        actions.append({"action": f"{ACTION_PREFIX}_SIREN_{entry_id}", "title": "Sound siren"})
+    actions.append({"action": f"{ACTION_PREFIX}_PAUSE_{entry_id}", "title": "Pause alerts 1 h"})
+    return actions
 
 
 def parse_sd_card(raw: Any) -> dict[str, Any]:
@@ -192,6 +209,11 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._controls_probed = False
 
         self.sd_card: dict[str, Any] | None = None  # None = not read / not supported
+        self.wifi_rssi: int | None = None
+        self._wifi_supported: bool | None = None
+        self._last_notified = 0.0
+        self.battery_history = None  # BatteryHistory, set by __init__
+        self.modes = None  # ModeManager, set by __init__
         self._failing_since: float | None = None
 
     # ---- settings ------------------------------------------------------
@@ -206,6 +228,8 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.update_interval = timedelta(
             seconds=self.options.get(CONF_EVENT_INTERVAL, DEFAULT_EVENT_INTERVAL)
         )
+        if self.modes is not None:
+            self.modes.start()  # presence entities or night times may have changed
         if self.archiver is not None:
             o = {**DEFAULTS, **self.options}
             self.archiver.settings.max_total = float(o[CONF_ARCHIVE_MAX_MIN]) * 60
@@ -317,6 +341,36 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.power_source = find_value(status.get("getPowerMode"), SOURCE_KEYS)
         await self._refresh_sd_card()
         await self._refresh_controls()
+        await self._refresh_wifi()
+        if self.battery_history is not None and self.battery_percent is not None:
+            self.battery_history.add(self.battery_percent, self.charging_active)
+
+    async def _refresh_wifi(self) -> None:
+        if self._wifi_supported is False:
+            return
+
+        def read():
+            return self.tapo.executeFunction(
+                "getConnectionType", {"network": {"get_connection_type": {}}})
+
+        try:
+            raw = await self.call(read)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Wi-Fi signal not available: %s", err)
+            if self._wifi_supported is None:
+                self._wifi_supported = False
+            return
+        value = find_value(raw, ("rssiValue", "rssi_value", "signal_level_dbm"))
+        if value is None:
+            value = find_value(raw, ("rssi",))
+        try:
+            rssi = int(value)
+        except (TypeError, ValueError):
+            rssi = None
+        if rssi is not None and rssi > 0:
+            rssi = None  # a 0-4 "bars" value, not dBm
+        self._wifi_supported = rssi is not None
+        self.wifi_rssi = rssi
 
     async def _refresh_sd_card(self) -> None:
         try:
@@ -423,15 +477,30 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         await self._notify(det)
 
+    @property
+    def notify_paused_until(self) -> float:
+        return float(self.options.get(CONF_NOTIFY_PAUSED_UNTIL) or 0)
+
     async def _notify(self, det: Detection) -> None:
-        if not self.options.get(CONF_NOTIFY_ENABLED, DEFAULT_NOTIFY_ENABLED):
+        o = {**DEFAULTS, **self.options}
+        if not o[CONF_NOTIFY_ENABLED]:
             return
-        service = (self.options.get(CONF_NOTIFY_SERVICE) or DEFAULT_NOTIFY_SERVICE).strip()
+        service = (o.get(CONF_NOTIFY_SERVICE) or "").strip()
         if not service:
             return
-        types = self.options.get(CONF_NOTIFY_TYPES) or EVENT_TYPES
+        types = o.get(CONF_NOTIFY_TYPES) or EVENT_TYPES
         if det.type not in types:
             return
+        now = time.time()
+        if now < self.notify_paused_until:
+            _LOGGER.debug("Alerts paused; not notifying about %s", det.type)
+            return
+        cooldown = float(o[CONF_NOTIFY_COOLDOWN] or 0)
+        if cooldown and now - self._last_notified < cooldown:
+            _LOGGER.debug("Within the %s s notification cooldown; skipping", cooldown)
+            return
+        self._last_notified = now
+
         domain, _, name = service.partition(".")
         if not name:
             domain, name = "notify", domain
@@ -441,13 +510,16 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             "title": f"{camera_name}: {det.type}",
             "message": f"{det.type.capitalize()} detected at {local:%H:%M:%S}",
         }
+        extra: dict[str, Any] = {"tag": f"{DOMAIN}_{self.config_entry.entry_id}"}
         if self.camera_entity_id:
-            image = f"/api/camera_proxy/{self.camera_entity_id}"
-            data["data"] = {
-                "image": image,  # Android / iOS companion app
-                "entity_id": self.camera_entity_id,
-                "tag": f"{DOMAIN}_{self.config_entry.entry_id}",
-            }
+            extra["image"] = f"/api/camera_proxy/{self.camera_entity_id}"
+            extra["entity_id"] = self.camera_entity_id
+        if o[CONF_NOTIFY_ACTIONS]:
+            extra["actions"] = notification_actions(
+                self.config_entry.entry_id, self.camera_entity_id,
+                siren="siren" in self.supported_controls,
+            )
+        data["data"] = extra
         try:
             await self.hass.services.async_call(domain, name, data, blocking=False)
         except Exception as err:  # noqa: BLE001

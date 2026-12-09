@@ -30,6 +30,9 @@ What you get:
 | `sensor.<name>_microsd_card` | Card status (`normal`, `offline`, ...) with total and free space |
 | Camera controls | Privacy mode, siren, spotlight, detection types, motion sensor sensitivity, night vision. See *Camera controls* |
 | `sensor.<name>_last_saved_clip` / `_saved_footage` | Only when *Save detection clips* is on. See *Saving detection clips* |
+| `select.<name>_mode` | Home / Away / Night / Off. See *Modes* |
+| `sensor.<name>_battery_use_per_day`, `_solar_charge_per_day`, `_battery_days_left_without_sun` | See *Battery and solar insight* |
+| `sensor.<name>_wi_fi_signal` | Wi-Fi signal in dBm, if the camera reports it |
 
 The notification, quality, interval and battery saver controls are integration settings you can also change from a dashboard. They appear under *Configuration* on the device page and take effect immediately.
 
@@ -50,7 +53,7 @@ It also fires a `tapo_c460_event` on the event bus for each detection, and can s
 
 **Manual:** copy `custom_components/tapo_c460` into your `config/custom_components/` folder and restart.
 
-Then: *Settings > Devices & services > Add integration > Tapo C460*. Enter the IP and password. If it can't connect, the camera is probably asleep: open its live view in the Tapo app once, then try again.
+Then: Home Assistant usually finds the camera by itself and shows **Tapo camera found** under *Settings > Devices & services*; select *Add* and enter your password. If it doesn't, use *Add integration > Tapo C460*. Enter the IP and password. If it can't connect, the camera is probably asleep: open its live view in the Tapo app once, then try again.
 
 Requires Home Assistant 2025.4 or newer. Live view needs `ffmpeg`, which Home Assistant OS and the Container image already include.
 
@@ -69,6 +72,13 @@ Requires Home Assistant 2025.4 or newer. Live view needs `ffmpeg`, which Home As
 - **Send notifications** (on). Also a switch on the device page, to pause alerts while you're home.
 - **Notify with**: pick your phone's `notify.mobile_app_…` action. Leave it empty to send none.
 - **Notify for**: which detection types send a notification. The notification includes the detection picture.
+- **Wait between notifications** (default 60 s). Detections within this time after a notification don't notify you again (they're still logged).
+- **Add buttons to notifications** (on). See *Notifications*.
+
+**Modes** (collapsed by default; see *Modes*)
+
+- **Follow these people** (optional), **Night starts** / **Night ends**.
+- For Home, Away and Night: **notifications**, **privacy mode**, and **check every**.
 
 **Live view** (see *Live view* below)
 
@@ -90,8 +100,39 @@ Requires Home Assistant 2025.4 or newer. Live view needs `ffmpeg`, which Home As
 
 **Other places to change things**
 
-- **Changed IP address or TP-Link password?** Use *⋮ > Reconfigure* on the integration's entry. Settings, entities and history are kept, and it checks that the same camera answers.
+- **Camera got a new IP address?** Home Assistant notices on its own (from your network's DHCP) and updates it. **Changed your TP-Link password,** or the address wasn't picked up? Use *⋮ > Reconfigure* on the integration's entry. Settings, entities and history are kept, and it checks that the same camera answers.
 - **Something not working?** *⋮ > Download diagnostics* gives a file with the camera's replies (battery fields, detection numbers, live feed state), with passwords and MAC addresses removed. Attach it to an issue.
+
+## Notifications
+
+Pick your phone under *Settings > Phone notifications* and you'll get a notification with the detection picture. Two things keep them useful:
+
+- **Wait between notifications** (default 60 s) stops a burst of alerts when someone walks back and forth.
+- **Buttons on the notification** (Home Assistant phone app): **View live** opens the camera, **Sound siren** sounds it (if your camera has one), **Pause alerts 1 h** silences alerts for an hour. The pause shows as `paused_until` on the *Notifications* switch, and turning the switch on again ends it.
+
+## Modes
+
+The **Mode** control on the device page switches the camera between **Home**, **Away** and **Night**. Each mode works like a scene: it sets, once, whether you get notifications, whether privacy mode is on, and how often the camera is checked for detections. You can still change any of those by hand afterwards; the next mode change sets them again. **Off** leaves everything as it is.
+
+| | Notifications | Privacy mode | Check every |
+|---|---|---|---|
+| Home (default) | off | off | 5 min |
+| Away (default) | on | off | 30 s |
+| Night (default) | on | off | 60 s |
+
+Change these under *Settings > Modes*. Checking every 30 s only while you're away gives fast alerts when it matters and saves battery the rest of the time.
+
+**Switch automatically:** choose people (or device trackers, zones, occupancy sensors) under *Follow these people*. The camera goes to Away when none of them is home, otherwise Home, or Night between the night times. To keep several cameras in the same mode, including a Kasa EC70, use the *keep modes in sync* blueprint below.
+
+## Battery and solar insight
+
+Every battery reading is kept for 14 days (in Home Assistant's storage, so it survives restarts). From it the integration works out:
+
+- **Battery use per day**: how much the battery drops per day, on average over the last week.
+- **Solar charge per day**: how much the panel puts back per day. The `net_per_day` attribute is the difference: negative means the camera is slowly running down.
+- **Battery days left without sun**: the current level divided by the daily use.
+
+They need about 12 hours of readings before they show a value. Useful in winter, and for checking whether a shorter check interval or saving clips is sustainable.
 
 ## Live view
 
@@ -140,6 +181,7 @@ The camera records a clip to its microSD card for every detection. Turn on *Save
 - **Where:** `<folder>/YYYY-MM-DD/HH-MM-SS.mp4`, with the detection's picture beside it as `.jpg`.
 - **How much:** the folder works as a loop. Once it holds more than *Keep at most* (default 60 minutes), the oldest clips are deleted. Only files the integration saved are ever deleted.
 - **Battery:** each copy wakes the camera for a few seconds (the camera sends the clip at about 10× real time). Copies are skipped while the battery saver is active.
+- **Browsing:** *Media > Tapo C460 clips* lists them by camera, then **By day** or **By type** (People, Vehicles, Pets, ...), with the detection picture as a thumbnail. The clip folder must be inside a media folder such as `/media`.
 - **Automations:** a `tapo_c460_clip_saved` event fires for each copy, with `path`, `thumbnail`, `detection_type`, `start` and `duration`.
 
 For a NAS, add it first under *Settings > System > Storage > Add network storage* (usage: Media).
@@ -153,9 +195,21 @@ Problems that need your attention appear under *Settings > System > Repairs*, wi
 - **Camera not answering**: no answer for 2 hours (flat battery, out of Wi-Fi range, or a new IP address).
 - **Can't save detection clips**: the clip folder isn't writable, for example the NAS is offline.
 
+## Blueprints and dashboard
+
+Ready-made automations. Select a button to import one into Home Assistant, then fill in the form:
+
+| Blueprint | Import |
+|---|---|
+| **Detection alert**: notify for chosen detection types (e.g. people only), with picture and View live button | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FTeebooTed%2Fha-tapo-c460%2Fblob%2Fmain%2Fblueprints%2Fautomation%2FTeebooTed%2Ftapo_c460_detection_alert.yaml) |
+| **Check right after a Tapo app alert**: the push-triggered check below, as a form | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FTeebooTed%2Fha-tapo-c460%2Fblob%2Fmain%2Fblueprints%2Fautomation%2FTeebooTed%2Ftapo_c460_push_check.yaml) |
+| **Keep camera modes in sync**: one camera's mode sets the others (works with the Kasa EC70 integration too) | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FTeebooTed%2Fha-tapo-c460%2Fblob%2Fmain%2Fblueprints%2Fautomation%2FTeebooTed%2Fcamera_modes_sync.yaml) |
+
+**Dashboard card:** [`dashboards/tapo_c460_card.yaml`](dashboards/tapo_c460_card.yaml) is a ready card with live view, the mode, alert/privacy/siren/light buttons, battery and solar, detections and a 24-hour log. Edit a dashboard, *Add card > Manual*, paste it, and replace `backyard` with your camera's name.
+
 ## Automation example
 
-If you'd rather build your own notifications instead of using the option:
+If you'd rather write your own notification automation in YAML:
 
 ```yaml
 alias: Backyard person alert
@@ -175,6 +229,8 @@ actions:
 ```
 
 ## Push-triggered checks
+
+*Also available as a blueprint (above).*
 
 The Tapo app on a phone gets a push notification for each detection. An iOS Shortcut (or similar) can forward that notification to a Home Assistant webhook, and the automation can then press *Check for detections*. That way you can keep the scheduled detection interval long to save battery and still check soon after a real event.
 
@@ -220,7 +276,7 @@ Set `local_only: false` only if the phone has to reach Home Assistant from outsi
 |---|---|---|---|---|---|---|---|
 | Tapo C460 (battery/solar) | 1.0 | 1.2.2 Build 260416 | Maintainer, Home Assistant 2026.11.3 | Yes | Yes (from the microSD recording index) | Yes | Yes (`battery_charging`; value `NORMAL` not yet interpreted) |
 
-Version 0.4.0 features (camera controls, saving detection clips, Repairs) were tested against a simulated camera only; real-camera reports are welcome. Other firmware versions and similar battery cameras haven't been tested. Reports are welcome (see *Contributing*).
+Features added in 0.4.0 and 0.5.0 were tested against a simulated camera only; real-camera reports are welcome. Other firmware versions and similar battery cameras haven't been tested. Reports are welcome (see *Contributing*).
 
 ## Battery impact
 
@@ -280,7 +336,7 @@ pip install pytest-homeassistant-custom-component "pytapo[webrtc]==3.4.43" PyTur
 pytest
 ```
 
-The tests use a fake camera. They cover setup, the config, reconfigure and settings flows, settings applied without a reload, the dashboard controls, de-duplication, unknown detection types, notifications, still-image caching, low-battery behaviour, the WebRTC signalling, both live view modes, the local feed (login required, shared between readers, closed when idle), diagnostics, the camera controls (only supported ones created, changes sent to the camera), the microSD sensor, every Repairs entry, and saving detection clips (download, thumbnail, loop limit that leaves other files alone).
+The tests use a fake camera. They cover setup, the config, reconfigure and settings flows, settings applied without a reload, the dashboard controls, de-duplication, unknown detection types, notifications, still-image caching, low-battery behaviour, the WebRTC signalling, both live view modes, the local feed (login required, shared between readers, closed when idle), diagnostics, notification cooldown, buttons and pause, modes (by hand and following presence), the battery insight maths, the Wi-Fi sensor, discovery (new camera, other TP-Link devices ignored, IP change followed), the media browser, the blueprints and dashboard example, the camera controls (only supported ones created, changes sent to the camera), the microSD sensor, every Repairs entry, and saving detection clips (download, thumbnail, loop limit that leaves other files alone).
 
 ## License
 

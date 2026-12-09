@@ -31,6 +31,16 @@
         "data": {
           "cloud_password": "TP-Link account password"
         }
+      },
+      "discovery_confirm": {
+        "title": "Tapo camera found",
+        "description": "A Tapo camera was found at {host}. Enter your TP-Link account password to add it. Turn on Third-Party Compatibility in the Tapo app first (Me > Tapo Lab or Third-Party Services).",
+        "data": {
+          "cloud_password": "TP-Link account password"
+        },
+        "data_description": {
+          "cloud_password": "The password you sign in to the Tapo app with."
+        }
       }
     },
     "error": {
@@ -42,8 +52,10 @@
       "already_configured": "This camera is already set up.",
       "reauth_successful": "Password updated.",
       "reconfigure_successful": "Camera details updated.",
-      "wrong_camera": "A different camera answered at that address. To add another camera, use Add device instead."
-    }
+      "wrong_camera": "A different camera answered at that address. To add another camera, use Add device instead.",
+      "not_tapo_camera": "This TP-Link device isn't a Tapo camera."
+    },
+    "flow_title": "Tapo camera ({host})"
   },
   "options": {
     "step": {
@@ -71,12 +83,41 @@
             "data": {
               "notify_enabled": "Send notifications",
               "notify_service": "Notify with",
-              "notify_types": "Notify for"
+              "notify_types": "Notify for",
+              "notify_cooldown": "Wait between notifications",
+              "notify_actions": "Add buttons to notifications"
             },
             "data_description": {
               "notify_enabled": "Also available as a switch on the device page, to pause alerts while you're home.",
               "notify_service": "Usually your phone's notify.mobile_app_... action. Leave empty to send none.",
-              "notify_types": "Detection types that trigger a notification."
+              "notify_types": "Detection types that trigger a notification.",
+              "notify_cooldown": "After a notification, further detections within this time don't notify you (they're still logged). 0 sends every one.",
+              "notify_actions": "View live, Sound siren (if the camera has one) and Pause alerts for 1 hour, right on the notification. Works with the Home Assistant phone app."
+            }
+          },
+          "modes": {
+            "name": "Modes (Home / Away / Night)",
+            "description": "The Mode control on the device page switches between these. Each mode sets, once, whether you get notifications, whether privacy mode is on, and how often the camera is checked. You can still change those by hand afterwards. Choose people below to switch modes automatically.",
+            "data": {
+              "mode_presence": "Follow these people",
+              "night_start": "Night starts",
+              "night_end": "Night ends",
+              "home_notify": "Home: notifications",
+              "home_privacy": "Home: privacy mode",
+              "home_interval": "Home: check every",
+              "away_notify": "Away: notifications",
+              "away_privacy": "Away: privacy mode",
+              "away_interval": "Away: check every",
+              "night_notify": "Night: notifications",
+              "night_privacy": "Night: privacy mode",
+              "night_interval": "Night: check every"
+            },
+            "data_description": {
+              "mode_presence": "Optional. People, device trackers, zones or occupancy sensors. Away when none of them is home; otherwise Home, or Night between the times below. Leave empty to switch modes yourself.",
+              "night_start": "Only used when following people.",
+              "night_end": "Only used when following people.",
+              "home_privacy": "Privacy mode covers the lens: no video and no detections. Only if your camera supports it.",
+              "away_interval": "How often to check for detections. Shorter gives faster alerts and uses more battery."
             }
           },
           "live_view": {
@@ -172,6 +213,14 @@
           "inf_night_vision": "Infrared (black and white)",
           "wtl_night_vision": "Full color (spotlight)",
           "md_night_vision": "Smart (color when motion is detected)"
+        }
+      },
+      "mode": {
+        "state": {
+          "off": "Off (no mode)",
+          "home": "Home",
+          "away": "Away",
+          "night": "Night"
         }
       }
     }
