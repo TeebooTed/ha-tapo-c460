@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/banner.png" alt="Tapo C460 banner" width="100%"></p>
+
 <h1 align="center">Tapo C460 for Home Assistant</h1>
 
 <p align="center"><strong>Local control, live view and detection events for the battery/solar TP-Link Tapo C460, with no cloud and no RTSP.</strong></p>
