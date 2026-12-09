@@ -131,7 +131,7 @@ async def test_modes_manual(hass: HomeAssistant, fake, patched):
                                    blocking=True)
     await hass.async_block_till_done()
     assert entry.options["notify_enabled"] is False
-    assert coordinator.update_interval.total_seconds() == 300
+    assert coordinator.update_interval.total_seconds() == 120
     assert ("privacy", True) in fake.calls
     assert hass.states.get("switch.backyard_privacy_mode").state == "on"
     assert hass.states.get("select.backyard_mode").state == "home"

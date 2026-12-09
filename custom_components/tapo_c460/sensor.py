@@ -116,8 +116,11 @@ class LastDetectionTypeSensor(TapoC460Entity, SensorEntity):
     def extra_state_attributes(self) -> dict:
         det = self.coordinator.last_detection
         return {
+            "labels": det.labels if det else None,
             "alarm_type": det.alarm_type if det else None,
+            "events_1": det.events_1 if det else None,
             "unmapped_alarm_types": sorted(self.coordinator.unknown_alarm_types),
+            "unmapped_event_bits": sorted(self.coordinator.unknown_event_bits),
         }
 
 

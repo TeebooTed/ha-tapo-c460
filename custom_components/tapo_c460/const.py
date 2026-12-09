@@ -93,7 +93,7 @@ DEFAULTS = {
     CONF_MODE_PRESENCE: [],
     CONF_NIGHT_START: "22:00:00",
     CONF_NIGHT_END: "06:00:00",
-    "home_notify": False, "home_privacy": False, "home_interval": 300,
+    "home_notify": False, "home_privacy": False, "home_interval": 120,
     "away_notify": True, "away_privacy": False, "away_interval": 120,
     "night_notify": True, "night_privacy": False, "night_interval": 60,
 }
@@ -144,9 +144,29 @@ EVENT_TYPES = [
     EVENT_DETECTION_GENERIC,
 ]
 
+# alarm_type is the coarse per-detection class. Confirmed on the C460 from a
+# real capture: 2 = motion, 6 = person. Used as a fallback when the finer
+# events_1 bitfield (below) is absent.
 ALARM_TYPE_MAP: dict[int, str] = {
-    2: EVENT_MOTION,  # unconfirmed on the C460: check the log and adjust
-    6: EVENT_PERSON,  # reported by other Tapo users
+    2: EVENT_MOTION,
+    6: EVENT_PERSON,
 }
+
+# events_1 is a bitfield on each detection, finer than alarm_type: several bits
+# can be set at once (e.g. 34 = motion + person). Confirmed on the C460:
+#   2  = motion
+#   32 = person   (so 34 = 32 + 2 = person while moving)
+# Vehicle and pet live on other bits whose values aren't known yet; any
+# unrecognised bit is logged (see the coordinator) so it can be added here.
+EVENT_BIT_MAP: dict[int, str] = {
+    2: EVENT_MOTION,
+    32: EVENT_PERSON,
+    # 4: EVENT_VEHICLE,   # TODO: confirm from the log once vehicle fires
+    # 8: EVENT_PET,       # TODO: confirm from the log once pet fires
+}
+
+# When several bits are set, the primary label is the most specific one.
+LABEL_PRIORITY = [EVENT_PERSON, EVENT_VEHICLE, EVENT_PET, EVENT_MOTION,
+                  EVENT_DETECTION_GENERIC]
 
 PLATFORMS = ["camera", "event", "binary_sensor", "sensor", "button", "switch", "select", "number", "siren"]

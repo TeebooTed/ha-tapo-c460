@@ -15,7 +15,7 @@ What you get:
 | Entity | What it does |
 |---|---|
 | `camera.<name>` | **Live view** (video + audio) and a cached still image. Also a local video feed for `camera.record` and other Home Assistant stream features |
-| `event.<name>_detection` | Fires once per detection (`person`, `motion`, `vehicle`, `pet`, `detection`). Every one shows in the **Logbook** and History |
+| `event.<name>_detection` | Fires once per detection (`person`, `motion`, `vehicle`, `pet`, `detection`). Attributes include `labels` (all types in the event, e.g. person + motion) and the raw `events_1` bitfield. Every one shows in the **Logbook** and History |
 | `binary_sensor.<name>_motion` | On for 60 s after any detection |
 | `binary_sensor.<name>_person` | On for 60 s after a person detection |
 | `sensor.<name>_battery` | Battery % |
@@ -63,7 +63,7 @@ Requires Home Assistant 2025.4 or newer. Live view needs `ffmpeg`, which Home As
 
 **Detections**
 
-- **Check for detections every** (default 60 s, minimum 15 s). The camera doesn't push events to third parties, so Home Assistant asks it. This is your worst-case alert delay. Shorter is faster but wakes the camera more.
+- **Check for detections every** (default 60 s, minimum 15 s). The camera doesn't push events to third parties, so Home Assistant polls it. Your alert delay is roughly this interval, sometimes a little more because the camera only exposes a detection once it has finished writing the clip. If you use Modes, the active mode's interval overrides this value. Shorter is faster but wakes the camera more.
 - **Keep motion sensors on for** (default 60 s).
 - **Save a picture of each detection** (on). Uses the thumbnail the camera saved for that clip, or a live still if there isn't one.
 
@@ -116,11 +116,11 @@ The **Mode** control on the device page switches the camera between **Home**, **
 
 | | Notifications | Privacy mode | Check every |
 |---|---|---|---|
-| Home (default) | off | off | 5 min |
+| Home (default) | off | off | 2 min |
 | Away (default) | on | off | 2 min |
 | Night (default) | on | off | 60 s |
 
-Change these under *Settings > Modes*. Checking every 2 min only while you're away gives fast alerts when it matters and saves battery the rest of the time.
+Change these under *Settings > Modes*. A mode's check interval is your alert delay while it's active (plus a little, as noted above), so the defaults mean roughly a 1-2 minute delay. Tighten a mode's interval for faster alerts at some battery cost, or loosen it to save battery.
 
 **Switch automatically:** choose people (or device trackers, zones, occupancy sensors) under *Follow these people*. The camera goes to Away when none of them is home, otherwise Home, or Night between the night times. To keep several cameras in the same mode, including a Kasa EC70, use the *keep modes in sync* blueprint below.
 
@@ -260,7 +260,7 @@ Set `local_only: false` only if the phone has to reach Home Assistant from outsi
 
 ## Things to know
 
-- **Alerts are polled, not instant.** Expect a delay of up to the check interval. The camera only notices motion when its PIR sensor wakes it, same as in the Tapo app.
+- **Alerts are polled, not instant.** Expect a delay of roughly the active check interval, occasionally a bit more because the camera exposes a detection only after it finishes writing the clip. With the default Home mode that is about 2 minutes. The camera only notices motion when its PIR sensor wakes it, same as in the Tapo app.
 - **A check right after motion can miss the clip.** In one test, *Check for detections* was pressed about 6–7 s after a motion event and found nothing new. The next scheduled check, about 1 min 47 s after the event, found it (type `person`). The clip probably isn't in the camera's recording index yet that soon after the event. Each check looks back 3 × the detection interval + 300 s, so a clip that shows up late is still picked up by a later check. If you trigger a check from an automation, wait about 60 s first (see *Push-triggered checks* below). One event isn't proof, so adjust the delay if needed.
 - **Live view wakes the camera** and uses battery while open. Close the stream when you're done.
 - **Remote live view.** On your home network it just works. From outside (e.g. Nabu Casa or a reverse proxy), Direct WebRTC may need a TURN server; Home Assistant's configured STUN/TURN servers are passed through automatically. If it still won't connect, switch the live view method to *Home Assistant streaming*.

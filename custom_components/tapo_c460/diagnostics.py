@@ -30,9 +30,10 @@ async def async_get_config_entry_diagnostics(
         "battery_saver_active": c.battery_low,
         "last_update_success": c.last_update_success,
         "last_detection": None if det is None else {
-            "type": det.type, "alarm_type": det.alarm_type, "start": det.start.isoformat(),
-            "raw": det.raw},
+            "type": det.type, "labels": det.labels, "alarm_type": det.alarm_type,
+            "events_1": det.events_1, "start": det.start.isoformat(), "raw": det.raw},
         "unmapped_alarm_types": sorted(c.unknown_alarm_types),
+        "unmapped_event_bits": sorted(c.unknown_event_bits),
         "live_feed": None if feed is None else {"active": feed.active, "readers": feed.readers},
         "camera_entity_id": c.camera_entity_id,
         "controls": {"supported": c.supported_controls, "states": c.control_states},

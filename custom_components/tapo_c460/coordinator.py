@@ -23,6 +23,8 @@ from . import controls as ctl
 from .issues import ISSUE_LOCKED, ISSUE_SD_CARD, ISSUE_UNREACHABLE, set_issue
 from .const import (
     ALARM_TYPE_MAP,
+    EVENT_BIT_MAP,
+    LABEL_PRIORITY,
     CONF_ARCHIVE_MAX_AGE_H,
     CONF_ARCHIVE_MAX_MIN,
     DEFAULTS,
@@ -135,6 +137,36 @@ def detection_type(alarm_type: Any) -> str:
         return EVENT_DETECTION_GENERIC
 
 
+def parse_events_1(value: Any) -> int | None:
+    """events_1 as a non-negative int, or None when missing or not numeric."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def labels_from_events1(value: int) -> tuple[list[str], int]:
+    """Return (matched labels, leftover unknown bits) for an events_1 bitfield."""
+    labels: list[str] = []
+    known = 0
+    for bit, label in EVENT_BIT_MAP.items():
+        if value & bit:
+            labels.append(label)
+            known |= bit
+    return labels, value & ~known
+
+
+def primary_label(labels: list[str], alarm_type: Any) -> str:
+    """The single most specific label, falling back to the alarm_type map."""
+    for label in LABEL_PRIORITY:
+        if label in labels:
+            return label
+    return detection_type(alarm_type)
+
+
 @dataclass
 class Detection:
     """One detection read from the camera."""
@@ -146,6 +178,8 @@ class Detection:
     camera_start_time: int  # start time on the camera's own clock
     raw: dict = field(repr=False, default_factory=dict)
     image: bytes | None = field(repr=False, default=None)  # picture taken for it
+    events_1: int | None = None  # raw camera bitfield, finer than alarm_type
+    labels: list[str] = field(default_factory=list)  # all detection types in this event
 
     @property
     def key(self) -> tuple:
@@ -154,7 +188,9 @@ class Detection:
     def as_event_data(self, device_id: str | None, camera_entity: str | None) -> dict:
         return {
             "type": self.type,
+            "labels": self.labels,
             "alarm_type": self.alarm_type,
+            "events_1": self.events_1,
             "start": self.start.isoformat(),
             "end": self.end.isoformat() if self.end else None,
             "device_id": device_id,
@@ -195,6 +231,7 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._primed = False
         self.last_detection: Detection | None = None
         self.unknown_alarm_types: set[str] = set()
+        self.unknown_event_bits: set[int] = set()
 
         self.last_image: bytes | None = None
         self.last_image_time = 0.0
@@ -424,19 +461,34 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             start = int(raw.get("start_time", 0))
             end = raw.get("end_time")
             alarm_type = raw.get("alarm_type", raw.get("event_type"))
+            events_1 = parse_events_1(raw.get("events_1"))
+            labels, unknown_bits = (
+                labels_from_events1(events_1) if events_1 is not None else ([], 0)
+            )
             det = Detection(
-                type=detection_type(alarm_type),
+                type=primary_label(labels, alarm_type),
                 alarm_type=alarm_type,
                 start=datetime.fromtimestamp(start, timezone.utc),
                 end=datetime.fromtimestamp(int(end), timezone.utc) if end else None,
                 camera_start_time=start - correction,
                 raw=raw,
+                events_1=events_1,
+                labels=labels,
             )
             if det.key in self._seen:
                 continue
             self._seen[det.key] = time.time()
             new.append(det)
-            if det.type == EVENT_DETECTION_GENERIC and str(alarm_type) not in self.unknown_alarm_types:
+            if unknown_bits and unknown_bits not in self.unknown_event_bits:
+                self.unknown_event_bits.add(unknown_bits)
+                _LOGGER.info(
+                    "Unmapped events_1 bit(s) %s (events_1=%s); primary label "
+                    "'%s'. Add the bit to EVENT_BIT_MAP in const.py once you know what "
+                    "it is - this is how vehicle/pet get labelled (raw event: %s)",
+                    unknown_bits, events_1, det.type, raw,
+                )
+            if det.type == EVENT_DETECTION_GENERIC \
+                    and str(alarm_type) not in self.unknown_alarm_types:
                 self.unknown_alarm_types.add(str(alarm_type))
                 _LOGGER.info(
                     "Unmapped alarm_type %s from %s (raw event: %s). Add it to "
