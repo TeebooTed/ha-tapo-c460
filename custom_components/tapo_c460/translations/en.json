@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Tapo C460 by nDescc",
+        "title": "Tapo C460 by nDessk",
         "description": "Before you start: give the camera a fixed IP address in your router, and turn on Third-Party Compatibility in the Tapo app (Me > Tapo Lab or Third-Party Services). If the camera is asleep, open its live view in the Tapo app to wake it, then submit.",
         "data": {
           "host": "IP address",

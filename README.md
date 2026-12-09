@@ -1,8 +1,8 @@
-<p align="center"><img src="custom_components/tapo_c460/brand/icon.png" alt="nDescc" width="96"></p>
+<p align="center"><img src="custom_components/tapo_c460/brand/icon.png" alt="nDessk" width="96"></p>
 
 # Tapo C460 for Home Assistant
 
-**nDescc is a project of TeebooTed.**
+**nDessk is a project of TeebooTed.**
 
 [![Validate](https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/validate.yml/badge.svg)](https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/validate.yml)
 [![Tests](https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/tests.yml/badge.svg)](https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/tests.yml)
