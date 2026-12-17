@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/TeebooTed/ha-tapo-c460"></a>
   <a href="https://github.com/TeebooTed/ha-tapo-c460/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/TeebooTed/ha-tapo-c460"></a>
   <a href="custom_components/tapo_c460"><img alt="Language: Python" src="https://img.shields.io/github/languages/top/TeebooTed/ha-tapo-c460?logo=python&amp;logoColor=white"></a>
-  <a href="https://hacs.xyz/docs/faq/custom_repositories/"><img alt="HACS: Custom repository" src="https://img.shields.io/badge/HACS-Custom%20repository-41BDF5?logo=homeassistantcommunitystore&amp;logoColor=white"></a>
+  <a href="https://github.com/hacs/default"><img alt="HACS: Default" src="https://img.shields.io/badge/HACS-Default-41BDF5?logo=homeassistantcommunitystore&amp;logoColor=white"></a>
   <a href="https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/validate.yml"><img alt="Validate" src="https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/validate.yml/badge.svg"></a>
   <a href="https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/TeebooTed/ha-tapo-c460/actions/workflows/tests.yml/badge.svg"></a>
 </p>
@@ -78,23 +78,43 @@ It also fires a `tapo_c460_event` on the event bus for each detection, and can s
 3. **microSD card.** Detections are read from the camera's recording index, so the camera needs a card and detection recording turned on. Without a card, live view and battery still work but no detections arrive.
 4. **Your TP-Link account password** (the one for the Tapo app). There is no separate camera account on battery models.
 
+<!-- ha-marketplace:exclude-start -->
 ### Install
 
-**Option 1: HACS custom repository**
+This integration is in the [default HACS repository list](https://github.com/hacs/default). Search for **Tapo C460 by nDessk** in HACS or the Home Assistant Marketplace. The button opens it in HACS, or in the Marketplace on Home Assistant 2026.11 and newer.
+
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=TeebooTed&repository=ha-tapo-c460&category=integration)
+
+**HACS**
+
+1. In Home Assistant, open **HACS**.
+2. Search for **Tapo C460 by nDessk**, open it and download it.
+3. Restart Home Assistant.
+4. Add it under *Settings > Devices & services*. See [Add the camera](#add-the-camera).
+
+**Home Assistant Marketplace** (Home Assistant 2026.11 and newer, which has HACS built in)
+
+1. Go to *Settings > Marketplace*.
+2. Search for **Tapo C460 by nDessk**, open it and select *Install*. Setup starts from there.
+3. If setup doesn't open, add it under *Settings > Devices & services*. See [Add the camera](#add-the-camera).
+
+**Custom repository** (a pre-release, or if you don't see it in the list yet)
 
 1. In Home Assistant, open **HACS**.
 2. Open the menu (⋮) in the top right and choose **Custom repositories**.
 3. Paste `https://github.com/TeebooTed/ha-tapo-c460` as the repository and choose **Integration** as the type, then select **Add**.
-4. Find **Tapo C460** in HACS, select it and download it.
+4. Find **Tapo C460 by nDessk** in HACS, select it and download it.
 5. Restart Home Assistant.
 
-**Option 2: Home Assistant Marketplace (Home Assistant 2026.11 and newer, which has HACS built in):** go to *Settings > Marketplace*, select **Add from link**, and enter `https://github.com/TeebooTed/ha-tapo-c460`. Then open **Tapo C460** and select *Install*. Adding a custom repository this way requires connecting a GitHub account. See the [2026.11 release notes](https://www.home-assistant.io/blog/2026/11/04/release-202611/).
+On Home Assistant 2026.11 and newer, the same fallback is *Settings > Marketplace*: select **Add from link**, enter `https://github.com/TeebooTed/ha-tapo-c460`, then open **Tapo C460 by nDessk** and select *Install*. Adding a repository from a link requires connecting a GitHub account. See the [2026.11 release notes](https://www.home-assistant.io/blog/2026/11/04/release-202611/).
 
-**Option 3: Manual**
+**Manual**
 
 1. Download this repository (or the [latest release](https://github.com/TeebooTed/ha-tapo-c460/releases/latest)).
 2. Copy the `custom_components/tapo_c460` folder into the `custom_components` folder of your Home Assistant configuration directory.
 3. Restart Home Assistant.
+
+<!-- ha-marketplace:exclude-end -->
 
 ### Add the camera
 
