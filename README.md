@@ -344,7 +344,7 @@ Set `local_only: false` only if the phone has to reach Home Assistant from outsi
 - Login and polling: [`pytapo`](https://github.com/JurajNyiri/pytapo) (`getBasicInfo`, `getBatteryStatus`, `getEvents`).
 - Live view (Direct): `pytapo`'s native WebRTC session reads the camera's proprietary stream on port 8800 and hands it to the browser through Home Assistant's camera WebRTC API.
 - Local feed: `pytapo`'s `Streamer` reads the same stream and ffmpeg turns it into MPEG-TS (video copied, audio converted to AAC). The integration serves it at an authenticated Home Assistant URL that is the camera entity's stream source.
-- Stills: `pytapo`'s snapshot request on the media port (a JPEG straight from the camera, no ffmpeg).
+- Stills: the thumbnail of the latest motion recording on the camera's SD card, read through `pytapo` on the media port (a JPEG straight from the camera, no ffmpeg). The C460 does not answer the live-still request. The camera entity's `snapshot_time` attribute shows when the recording started.
 - Camera controls: `pytapo`'s get/set commands (`getLensMaskConfig`, `startManualAlarm`, `getDetectionConfig`, `getPirSensitivity`, `getNightVisionModeConfig`, ...), probed once at start-up.
 - Saved clips: `pytapo`'s `getRecordings` finds the clip on the card and its `Downloader` fetches it with the same request the Tapo app uses.
 

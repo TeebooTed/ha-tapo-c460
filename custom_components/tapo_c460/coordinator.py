@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from . import controls as ctl
 from .eventlog import EventLog
@@ -239,6 +240,9 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self.last_image: bytes | None = None
         self.last_image_time = 0.0
+        self.last_recording_start: int | None = None
+        self.last_recording_time: str | None = None
+        self._last_snapshot_failure: float | None = None
 
         self.device_id: str | None = None  # set by __init__ after device registry
         self.camera_entity_id: str | None = None  # set by the camera entity
@@ -608,28 +612,167 @@ class TapoC460Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                     image = await getSnapshot(self.tapo)
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.debug("Live snapshot failed: %s", err)
-            if image:
-                self._store_image(image)
+                if image:
+                    self._store_image(image)
+            else:
+                self._store_image(image, recording_start=det.camera_start_time)
 
     async def async_snapshot(self, force: bool = False) -> bytes | None:
-        """Return a recent still image, waking the camera only when needed."""
-        max_age = self.options.get(CONF_SNAPSHOT_MAX_AGE, DEFAULT_SNAPSHOT_MAX_AGE)
-        fresh = time.time() - self.last_image_time < max_age
-        if self.last_image and (fresh or (self.battery_low and not force)):
+        """Return the latest motion recording's thumbnail, waking the camera only when needed.
+
+        The C460 acknowledges the live-still request but sends no image, so
+        only the thumbnails saved on the SD card are used here.
+        """
+        max_age = float(self.options.get(CONF_SNAPSHOT_MAX_AGE, DEFAULT_SNAPSHOT_MAX_AGE))
+
+        def cached() -> bool:
+            now = time.time()
+            if self.last_image and not force:
+                if now - self.last_image_time < max_age or self.battery_low:
+                    return True
+            if (
+                not force
+                and self._last_snapshot_failure is not None
+                and now - self._last_snapshot_failure < min(max_age, 300)
+            ):
+                return True
+            return False
+
+        if cached():
             return self.last_image
-        if self._snapshot_lock.locked() and self.last_image:
+        if self._snapshot_lock.locked() and self.last_image and not force:
             return self.last_image
         async with self._snapshot_lock:
+            # Another request may have fetched the picture while this one waited.
+            if cached():
+                return self.last_image
             try:
-                image = await getSnapshot(self.tapo)
+                latest = await self._latest_motion_recordings()
+                if not latest:
+                    if self.last_image:
+                        self.last_image_time = time.time()
+                        return self.last_image
+                    _LOGGER.warning("No motion recording found on %s for a snapshot", self.host)
+                    self._last_snapshot_failure = time.time()
+                    return self.last_image
+                if (
+                    self.last_image
+                    and self.last_recording_start is not None
+                    and latest[0] <= self.last_recording_start
+                ):
+                    # Nothing newer: keep the picture and start a new cache period.
+                    self.last_image_time = time.time()
+                    self._last_snapshot_failure = None
+                    return self.last_image
+                # The newest clip may not have its thumbnail yet; try one older clip.
+                for attempt, recording_start in enumerate(latest[:2]):
+                    if (
+                        self.last_image
+                        and self.last_recording_start is not None
+                        and recording_start <= self.last_recording_start
+                    ):
+                        break
+                    image = await getRecordingSnapshot(
+                        self.tapo, recording_start, timeout=8 if attempt == 0 else 4
+                    )
+                    if image:
+                        self._store_image(image, recording_start=recording_start)
+                        self._last_snapshot_failure = None
+                        return self.last_image
+                _LOGGER.warning("No recording thumbnail returned by %s", self.host)
             except Exception as err:  # noqa: BLE001
-                _LOGGER.debug("Snapshot from %s failed: %s", self.host, err)
-                image = None
-            if image:
-                self._store_image(image)
+                _LOGGER.warning("Snapshot from %s failed: %s", self.host, err)
+            self._last_snapshot_failure = time.time()
         return self.last_image
 
-    def _store_image(self, image: bytes) -> None:
+    async def _motion_recordings_on(self, day: str) -> list[int]:
+        recordings = await self.call(self.tapo.getRecordings, day)
+        if not recordings:
+            return []
+        if isinstance(recordings, dict):
+            recordings = [recordings]
+        starts: set[int] = set()
+        for item in recordings:
+            if not isinstance(item, dict):
+                continue
+            values = [item] if ("startTime" in item or "start_time" in item) else item.values()
+            for rec in values:
+                if not isinstance(rec, dict):
+                    continue
+                video_type = rec.get("vedio_type", rec.get("video_type", 2))
+                # Continuous recordings have no thumbnail.
+                if str(video_type) == "1":
+                    continue
+                try:
+                    starts.add(int(rec.get("startTime", rec.get("start_time"))))
+                except (TypeError, ValueError):
+                    continue
+        return sorted(starts, reverse=True)
+
+    async def _latest_motion_recordings(self) -> list[int]:
+        """Start times of the newest motion recordings, newest first."""
+        correction = getattr(self.tapo, "timeCorrection", 0) or 0
+        today = dt_util.as_local(
+            datetime.fromtimestamp(time.time() - correction, timezone.utc)
+        )
+        latest = await self._motion_recordings_on(today.strftime("%Y%m%d"))
+        if latest:
+            return latest
+        # Shortly after midnight, or on a quiet day, use the most recent earlier day.
+        yesterday = today - timedelta(days=1)
+        latest = await self._motion_recordings_on(yesterday.strftime("%Y%m%d"))
+        if latest:
+            return latest
+        try:
+            days = await self.call(
+                self.tapo.getRecordingsList,
+                (today - timedelta(days=60)).strftime("%Y%m%d"),
+                (today - timedelta(days=2)).strftime("%Y%m%d"),
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Could not list recording days on %s: %s", self.host, err)
+            return []
+        found = _recording_days(days)
+        upper = (today - timedelta(days=2)).strftime("%Y%m%d")
+        for day in sorted((d for d in found if d <= upper), reverse=True)[:3]:
+            latest = await self._motion_recordings_on(day)
+            if latest:
+                return latest
+        return []
+
+    def _store_image(self, image: bytes, recording_start: int | None = None) -> None:
         self.last_image = image
         self.last_image_time = time.time()
+        self.last_recording_start = recording_start
+        if recording_start is None:
+            self.last_recording_time = None
+        else:
+            correction = getattr(self.tapo, "timeCorrection", 0) or 0
+            self.last_recording_time = dt_util.as_local(
+                datetime.fromtimestamp(recording_start + correction, timezone.utc)
+            ).isoformat()
         async_dispatcher_send(self.hass, self.signal("image"))
+
+
+def _recording_days(days: Any) -> set[str]:
+    """Collect YYYYMMDD dates from a getRecordingsList reply."""
+    found: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            if "date" in value:
+                walk(value["date"])
+            else:
+                for item in value.values():
+                    walk(item)
+            return
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                walk(item)
+            return
+        text = str(value).replace("-", "")
+        if len(text) == 8 and text.isdigit():
+            found.add(text)
+
+    walk(days)
+    return found

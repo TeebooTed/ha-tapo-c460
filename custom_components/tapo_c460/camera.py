@@ -119,6 +119,10 @@ class TapoC460StreamCamera(TapoC460Entity, Camera):
             "local_feed": self._local_feed_enabled,
             "live_feed_readers": feed.readers if feed else 0,
             "stream_quality": self.coordinator.stream_quality,
+            "snapshot_source": (
+                "recording" if self.coordinator.last_recording_start is not None else None
+            ),
+            "snapshot_time": self.coordinator.last_recording_time,
         }
 
     @property
