@@ -1,4 +1,5 @@
 """Integration tests with a fake camera."""
+from datetime import datetime, timedelta, timezone
 import time
 from unittest.mock import patch, AsyncMock
 
@@ -36,6 +37,12 @@ class FakeTapo:
 
     def getTimeCorrection(self):
         return self.timeCorrection
+
+    def getRecordings(self, date):
+        return []
+
+    def getRecordingsList(self, start_date="20000101", end_date=None):
+        return []
 
     def getEvents(self, startTime=False, endTime=False):
         self.event_calls += 1
@@ -144,13 +151,123 @@ async def test_entities_and_events(hass, fake, patched):
 
 
 async def test_camera_image_cached(hass, fake, patched):
-    snap, _ = patched
-    await setup(hass)
+    snap, rsnap = patched
+    start = cam_now(fake) - 60
+    records = [
+        {"video_1": {"startTime": start, "endTime": start + 10, "vedio_type": 2}},
+        {"video_2": {"startTime": start + 30, "endTime": start + 40, "vedio_type": 1}},
+    ]
+    calls = []
+    def recordings(date):
+        calls.append(date)
+        return records
+    fake.getRecordings = recordings
+    entry = await setup(hass, {"snapshot_max_age": 3600, "min_battery": 20})
+    coord = entry.runtime_data
     from homeassistant.components.camera import async_get_image
     img = await async_get_image(hass, "camera.backyard")
     assert img.content == JPEG
+    assert rsnap.await_args.args[1] == start
+    await hass.async_block_till_done()
+    attrs = hass.states.get("camera.backyard").attributes
+    assert attrs["snapshot_source"] == "recording"
+    assert attrs["snapshot_time"]
     await async_get_image(hass, "camera.backyard")
-    assert snap.await_count == 1  # second call served from cache
+    assert len(calls) == 1 and rsnap.await_count == 1
+
+    # Expired cache: check for recordings, but do not download the same thumbnail.
+    coord.last_image_time = 0
+    await coord.async_snapshot()
+    assert len(calls) == 2 and rsnap.await_count == 1
+    assert coord.last_image_time > 0
+
+    # Battery saver keeps the cached picture until a forced refresh.
+    coord.battery_percent = 10
+    coord.charging = "NO"
+    coord.last_image_time = 0
+    await coord.async_snapshot()
+    assert len(calls) == 2
+
+    # A newer motion recording replaces the cached picture.
+    records.append({"video_3": {"startTime": start + 50, "endTime": start + 55, "vedio_type": 2}})
+    rsnap.return_value = JPEG + b"new"
+    assert await coord.async_snapshot(force=True) == JPEG + b"new"
+    assert rsnap.await_count == 2 and coord.last_recording_start == start + 50
+
+    # Failures keep the old picture and do not wake the camera on every request.
+    coord.battery_percent = 80
+    coord.last_image_time = 0
+    def broken(date):
+        calls.append(date)
+        raise OSError("offline")
+    fake.getRecordings = broken
+    before = len(calls)
+    assert await coord.async_snapshot() == JPEG + b"new"
+    assert await coord.async_snapshot() == JPEG + b"new"
+    assert len(calls) == before + 1
+    assert snap.await_count == 0
+
+
+def camera_day(fake, days_ago=0):
+    """Camera-local YYYYMMDD, matching the coordinator's recording lookup."""
+    from homeassistant.util import dt as dt_util
+    camera_now = dt_util.as_local(
+        datetime.fromtimestamp(time.time() - fake.timeCorrection, timezone.utc)
+    )
+    return (camera_now - timedelta(days=days_ago)).strftime("%Y%m%d")
+
+
+async def test_camera_image_after_midnight(hass, fake, patched):
+    snap, rsnap = patched
+    start = cam_now(fake) - 86400
+    yesterday = camera_day(fake, 1)
+    calls = []
+    def recordings(date):
+        calls.append(date)
+        return [{"video_1": {"startTime": start, "endTime": start + 10, "vedio_type": 2}}] if date == yesterday else []
+    fake.getRecordings = recordings
+    entry = await setup(hass)
+    coord = entry.runtime_data
+    assert await coord.async_snapshot() == JPEG
+    coord.last_image_time = 0
+    assert await coord.async_snapshot() == JPEG
+    assert rsnap.await_count == 1
+    assert snap.await_count == 0
+
+    # A newer clip from yesterday must replace the cached picture.
+    newer = start + 120
+    def later(date):
+        calls.append(date)
+        if date != yesterday:
+            return []
+        return [
+            {"video_1": {"startTime": start, "endTime": start + 10, "vedio_type": 2}},
+            {"video_2": {"startTime": newer, "endTime": newer + 10, "vedio_type": 2}},
+        ]
+    fake.getRecordings = later
+    rsnap.return_value = JPEG + b"yesterday"
+    coord.last_image_time = 0
+    assert await coord.async_snapshot() == JPEG + b"yesterday"
+    assert coord.last_recording_start == newer
+
+
+async def test_camera_image_looks_back_before_yesterday(hass, fake, patched):
+    snap, rsnap = patched
+    start = cam_now(fake) - 3 * 86400
+    older = camera_day(fake, 3)
+    fake.getRecordings = lambda date: (
+        [{"video_1": {"startTime": start, "endTime": start + 10, "vedio_type": 2}}]
+        if date == older else []
+    )
+    # Tapo wraps each day as {"search_results_N": {"date": "YYYYMMDD"}}.
+    fake.getRecordingsList = lambda start_date, end_date: [
+        {"search_results_1": {"date": older}},
+    ]
+    entry = await setup(hass)
+    coord = entry.runtime_data
+    assert await coord.async_snapshot() == JPEG
+    assert rsnap.await_args.args[1] == start
+    assert snap.await_count == 0
 
 
 async def test_low_battery_skips_polling(hass, fake, patched):
